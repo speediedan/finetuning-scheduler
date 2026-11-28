@@ -23,7 +23,7 @@ import yaml
 
 from finetuning_scheduler import CanonicalView, TuningScheduler
 from finetuning_scheduler.core.checkpoint import BestCheckpoint
-from finetuning_scheduler.core.compile import _mask_support, compile_schedule, gradient_entries, support_record
+from finetuning_scheduler.core.compile import compile_schedule, gradient_entries, support_record
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 from finetuning_scheduler.core.schedule import load_address_sets
 from finetuning_scheduler.strategies.dtensor import DTensorAdapter
@@ -310,7 +310,7 @@ def test_every_phase_exports_as_one_set_that_compiles_back_to_its_masks(tmp_path
     book = fts.export_book(tmp_path / "book.yaml")
     sets = load_address_sets(str(tmp_path / "book.yaml"))
     # the record honours mixed sets and united masks, judged as compilation judges a set of gradients
-    assert not _mask_support(support_record().tuning).check_book(sets.books[0])
+    assert not support_record().check_book(sets.books[0])
     replay = _compiled({d: {**p, "params": [f"@phase_{d}"]} for d, p in schedule.items()}, addresses=sets)
     for depth in schedule:
         assert replay.masks_at(depth) == fts.compiled_schedule.masks_at(depth)
