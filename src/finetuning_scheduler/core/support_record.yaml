@@ -12,9 +12,9 @@ description: >-
   value part thaws whole tensors, and a gradient part's disjuncts may each carry `units` (`union-masks`), whose masks
   are united per tensor. It tunes no sites, features or subspaces directly (an adapter or latent
   model holding them is tuned through its own tensors), and unit sets only as gradient masks (`units: grad-mask`): a
-  unit set under `of: grad` masks, and one read as values is refused. A book's unit set that a schedule entry masks
-  (`@<set> & of: grad`, outside the book) is judged as a mask by Fine-Tuning Scheduler itself, since venngram's check
-  sees only the book's own references. Naming schemes are whatever the view provides, checked against each book's
+  unit set under `of: grad` masks, and one read as values is refused. Fine-Tuning Scheduler names how a schedule uses each of a
+  book's sets when it checks the book, so a set a schedule entry masks from outside the book (`@<set> & of: grad`) is
+  judged as a mask, and one it uses as values is refused even where the book masks it elsewhere. Naming schemes are whatever the view provides, checked against each book's
   `requires.naming_scheme`. A book that pins the models it was written against (`requires.base_model`,
   `requires.latent_models`) applies through a view that checks them (one defining `check_book`), and is refused through
   any other, so the record declares no `pins`. Of a book's treatments it applies the `gradients` ops (ops on parameter

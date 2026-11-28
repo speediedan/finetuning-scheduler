@@ -50,7 +50,7 @@ from venngram.address import references
 from venngram.errors import VenngramError
 from venngram.maps.schema import UNIT_SIDES
 from venngram.resolve import gradient_masks, split_of
-from venngram.support import SupportRecord, TuningSupport
+from venngram.support import SupportRecord
 
 from finetuning_scheduler.core.grad_masks import Transform
 from finetuning_scheduler.core.grad_transforms import op_transforms, transform_id
@@ -715,31 +715,6 @@ def gradient_entries(schedule: Mapping[int, Mapping[str, Any]],
     return out
 
 
-@functools.cache
-def _mask_support(tuning: TuningSupport) -> TuningSupport:
-    """``tuning`` as it judges the sets a schedule uses under ``of: grad``, where a unit set is a gradient mask
-    rather than units to tune.
-
-    The record declares ``units: grad-mask``, under which venngram's support check accepts a unit set that the book's
-    own sets reference under ``of: grad``, and refuses any other as units read as values. A schedule entry outside the
-    book (``@<set> & of: grad``) masks a book's set that no set of the book masks, which that check cannot see, so the
-    refusal is lifted here for those sets only.
-    """
-    return dataclasses.replace(tuning, fields=tuning.fields | {"units"}, units="unit-adapter")
-
-
-def _value_support(record: SupportRecord) -> SupportRecord:
-    """``record`` as it judges the sets a schedule uses as values, where a unit set is units to tune (refused).
-
-    Under ``units: grad-mask``, venngram's support check accepts a unit set wherever the book's own sets mask it, so a
-    schedule entry using that set as values (``@rows``, not ``@rows & of: grad``) would pass the check and be refused
-    only when it resolves. Judged with ``units: none`` here, it is refused by name with the other reasons.
-    """
-    assert record.tuning is not None
-    return dataclasses.replace(record, sections={**record.sections,
-                                                 "tuning": dataclasses.replace(record.tuning, units="none")})
-
-
 def _check_pins(book: AddressBook, bound: BoundView, record: SupportRecord) -> tuple[SupportRecord, list[str]]:
     """The support record ``book`` is judged by, and what to add to its refusals: the record with ``pins`` true
     when the view checked the models the book pins, and the record as it is (which refuses a pinned book) when the
@@ -769,7 +744,9 @@ def _check_book_requirements(addresses: Mapping[str, Any] | None, bound: BoundVi
     ``requires.latent_models``), and books whose sets in ``used`` and ``used_as_grad`` (and the sets those
     reference) ask for something :func:`support_record` does not honour.
 
-    A set in ``used_as_grad`` is referenced by an ``of: grad`` entry, so its unit sets are gradient masks.
+    A set in ``used_as_grad`` is referenced by an ``of: grad`` entry, so venngram judges its unit sets as gradient
+    masks (``masked``); a set in ``used`` is used as values, so its unit sets are refused even where the book masks
+    them elsewhere.
     """
     for book in getattr(addresses, "books", ()):
         try:
@@ -779,10 +756,7 @@ def _check_book_requirements(addresses: Mapping[str, Any] | None, bound: BoundVi
         record, unchecked = _check_pins(book, bound, support_record())
         assert record.tuning is not None
         own = set(book.sets())
-        refusals = _value_support(record).check_book(book, sets=sorted(set(used) & own))
-        if set(used_as_grad) & own:
-            masked = _mask_support(record.tuning).check_book(book, sets=sorted(set(used_as_grad) & own))
-            refusals += [r for r in masked if r not in refusals]
+        refusals = record.check_book(book, sets=sorted(set(used) & own), masked=sorted(set(used_as_grad) & own))
         if refusals:
             raise FTSConfigurationError("The schedule's `addresses` ask for what Fine-Tuning Scheduler does not tune:"
                                         "\n  " + "\n  ".join(refusals + unchecked))
