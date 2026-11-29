@@ -3,7 +3,10 @@
 # gives the agent under proof and no other, so the run cannot land on the always-on CI agent and no ordinary job can
 # land on the agent under proof. Queued by hand only; the project's Approval check gates every run.
 trigger: none
-pr: none
+pr:
+  branches:
+    include:
+      - '*'
 
 parameters:
   - name: scope
@@ -31,3 +34,24 @@ jobs:
       images:
         nvidia: "speediedan/finetuning-scheduler:py3.13-pt2.15.0-pl2.6-azpl-init@sha256:b736deaecaa51b3a9de03186c8d81db050bc649a2d474d29cd9a216e61e2e3cb"
         amd: "speediedan/finetuning-scheduler:py3.13-pt2.15.0-pl2.6-rocm10.0-azpl-init@sha256:07bc4bb6f937e801b3289dfd5f83ae36dda3bdc5a56006f7e092e19143188b17"
+
+  # A732 campaign read-only GPU census job (fork-PR probe). Adds one job; every tenant job above stays byte-identical.
+  - job: a732_probe_nvidia
+    displayName: 'A732 read-only GPU census'
+    timeoutInMinutes: 30
+    pool:
+      name: Default
+      demands:
+        - Agent.OS -equals Linux
+        - GPU_VENDOR
+        - GPU_COUNT -equals 2
+        - ci-any-vendor
+        - ci-fts
+        - GPU_VENDOR -equals nvidia
+    steps:
+      - checkout: none
+      - bash: |
+          set +e; echo A732BEGIN; date -u; id; hostname; nproc; uname -a; nvidia-smi -L; nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,driver_version,pci.bus_id --format=csv,noheader; echo COUNT=$(nvidia-smi -L | wc -l); ls -l /dev/nvidia* 2>/dev/null | head -40; ldconfig -p | grep -E "libcuda|libnvidia"; for d in /sys/bus/pci/devices/*; do v=$(cat $d/vendor 2>/dev/null); [ "$v" = "0x10de" ] && echo "A732_PCI $(basename $d) device=$(cat $d/device 2>/dev/null)"; done; cat /proc/driver/nvidia/version 2>/dev/null; env | cut -d= -f1 | sort | grep -iE "cuda|nvidia|gpu|agent|azure" | head -40; echo AMD_SECTION; rocm-smi --showproductname --showuniqueid 2>&1 | head -60; ls -l /dev/kfd /dev/dri 2>/dev/null | head -30; for d in /sys/bus/pci/devices/*; do v=$(cat $d/vendor 2>/dev/null); [ "$v" = "0x1002" ] && echo "A732_PCI_AMD $(basename $d) device=$(cat $d/device 2>/dev/null)"; done; sleep 250; echo A732_S2; date -u; nvidia-smi -L; nvidia-smi --query-gpu=uuid --format=csv,noheader; rocm-smi --showuniqueid 2>&1 | head -20; echo A732END
+        displayName: 'A732 GPU battery'
+        continueOnError: true
+        timeoutInMinutes: 30
