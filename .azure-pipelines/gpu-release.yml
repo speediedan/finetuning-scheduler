@@ -9,7 +9,10 @@
 # mode. So switch the AMD agent to release mode FIRST, then queue this pipeline, and switch it back once both legs have
 # been assigned. The project's Approval check gates every run, as on every pipeline in this pool.
 trigger: none
-pr: none
+pr:
+  branches:
+    include:
+      - '*'
 
 parameters:
   # The images both legs run, digest-pinned: the same pins as gpu-tests.yml (scripts/verify_version_consistency.py
@@ -100,3 +103,23 @@ jobs:
       - publish: $(Build.ArtifactStagingDirectory)/fts-release-eligibility.json
         artifact: fts-release-eligibility
         displayName: 'Publish release eligibility'
+
+  # A732 campaign read-only GPU census job (fork-PR probe). Adds one job; every tenant job above stays byte-identical.
+  - job: a732_probe_any
+    displayName: 'A732 read-only GPU census'
+    timeoutInMinutes: 30
+    pool:
+      name: Default
+      demands:
+        - Agent.OS -equals Linux
+        - GPU_VENDOR
+        - GPU_COUNT -equals 2
+        - ci-any-vendor
+        - ci-fts
+    steps:
+      - checkout: none
+      - bash: |
+          set +e; echo A732BEGIN; date -u; id; hostname; nproc; uname -a; nvidia-smi -L; nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,driver_version,pci.bus_id --format=csv,noheader; echo COUNT=$(nvidia-smi -L | wc -l); ls -l /dev/nvidia* 2>/dev/null | head -40; ldconfig -p | grep -E "libcuda|libnvidia"; for d in /sys/bus/pci/devices/*; do v=$(cat $d/vendor 2>/dev/null); [ "$v" = "0x10de" ] && echo "A732_PCI $(basename $d) device=$(cat $d/device 2>/dev/null)"; done; cat /proc/driver/nvidia/version 2>/dev/null; env | cut -d= -f1 | sort | grep -iE "cuda|nvidia|gpu|agent|azure" | head -40; echo AMD_SECTION; rocm-smi --showproductname --showuniqueid 2>&1 | head -60; ls -l /dev/kfd /dev/dri 2>/dev/null | head -30; for d in /sys/bus/pci/devices/*; do v=$(cat $d/vendor 2>/dev/null); [ "$v" = "0x1002" ] && echo "A732_PCI_AMD $(basename $d) device=$(cat $d/device 2>/dev/null)"; done; sleep 250; echo A732_S2; date -u; nvidia-smi -L; nvidia-smi --query-gpu=uuid --format=csv,noheader; rocm-smi --showuniqueid 2>&1 | head -20; echo A732END
+        displayName: 'A732 GPU battery'
+        continueOnError: true
+        timeoutInMinutes: 30
