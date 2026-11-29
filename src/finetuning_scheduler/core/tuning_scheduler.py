@@ -57,6 +57,8 @@ from finetuning_scheduler.core.fingerprint import batch_fingerprint
 from finetuning_scheduler.core.grad_masks import GradientMasks
 from finetuning_scheduler.core.grad_transforms import Add, is_stateful, Replace, Scale, transform_id
 from finetuning_scheduler.core.interface import LRStepConfig, TorchInterface, TrainingInterface
+from finetuning_scheduler.core.promotion import (full_value, in_layout_of, live_tensors, local_value, put_back,
+                                                 tied_names)
 from finetuning_scheduler.core.rng import capture_rng_state, fork_rngs, restore_rng_state
 from finetuning_scheduler.core.roles import (is_frozen_role, is_role_selector, role_kind, SELECTOR_PREFIX,
                                              selector_matches)
@@ -66,7 +68,7 @@ from finetuning_scheduler.core.views import (artifact_state_keys, BoundView, can
                                              resolve_view)
 from venngram.tuning.errors import TunableViewError
 from finetuning_scheduler.core.transitions import (AnyOf, as_decision, Decision, epoch_transition_due, GateEvent,
-                                                   GateResult, TransitionContext, TransitionPolicy)
+                                                   GateResult, RestoreEvent, TransitionContext, TransitionPolicy)
 
 STATE_VERSION = 1
 # the non-tensor state of a sharded (DCP) checkpoint directory
@@ -247,6 +249,8 @@ class TuningScheduler:
         phase_hooks: Phase hooks to register, in order, as :meth:`add_phase_hook` would: a mapping from ``"start"``
             and ``"end"`` to sequences of hooks, each a callable or a mapping ``{"hook": fn, "isolate_rng": ...}``.
             Given here, phase 0's start hooks are registered before :meth:`setup` runs them.
+        restore_choosers: Restore choosers to register, as :meth:`add_restore_chooser` would: a mapping from the name
+            a phase's chosen ``restore`` gives to the callable.
     """
 
     def __init__(
@@ -283,6 +287,7 @@ class TuningScheduler:
         artifacts: Mapping[str, Mapping[str, str]] | None = None,
         gates: Sequence[Callable[[GateEvent], GateResult | bool] | Mapping[str, Any]] | None = None,
         phase_hooks: Mapping[str, Sequence[Callable[[PhaseEvent], None] | Mapping[str, Any]]] | None = None,
+        restore_choosers: Mapping[str, Callable[[RestoreEvent], str]] | None = None,
     ) -> None:
         self.model = model
         self._artifacts = _validate_artifacts(artifacts)
@@ -325,9 +330,12 @@ class TuningScheduler:
         self._address_references: tuple[str, ...] = ()
         self._source_schedule: dict[int, dict[str, Any]] = {}  # each phase as written, for `export_book`
         self._logical_params: dict[int, tuple[str, ...]] = {}
-        # promotions applied so far, and each promoted tensor's value when it was promoted (on the CPU)
+        # promotions applied so far, and each promoted tensor's value when it was promoted (on the CPU; of a sharded
+        # tensor, the part this process holds)
         self._promotions: list[dict[str, Any]] = []
         self._promoted_values: dict[str, Tensor] = {}
+        # the roles of a sharded model's tensors promoted without the view's own `promote`
+        self._promoted_in_place: dict[str, str] = {}
         # the gradient masks in effect, when the schedule has any (`of: grad` addresses)
         self._grad_masks: GradientMasks | None = None
 
@@ -348,6 +356,9 @@ class TuningScheduler:
         self._gates: OrderedDict[int, tuple[Callable, bool, bool | None]] = OrderedDict()
         self._statefuls: dict[str, tuple[Any, bool]] = {}
         self._gate_records: list[dict[str, Any]] = []
+        self._restore_choosers: dict[str, Callable[[RestoreEvent], str]] = {}
+        self._imported_choosers: dict[str, Callable[..., Any]] = {}  # named by import path, resolved at setup
+        self._restore_choices: list[dict[str, Any]] = []
         self._ended_depths: set[int] = set()
         self._last_metrics: dict[str, Any] = {}
         self._restored_count = 0
@@ -362,6 +373,11 @@ class TuningScheduler:
         self._executor: PhaseExecutor = TuningSchedulerExecutor(self)
         self._externally_driven = False
         self._register_configured(gates, phase_hooks)
+        if restore_choosers is not None and not isinstance(restore_choosers, Mapping):
+            raise FTSConfigurationError("`restore_choosers` maps names to restore choosers, got"
+                                        f" {type(restore_choosers).__name__}.")
+        for name, fn in (restore_choosers or {}).items():
+            self.add_restore_chooser(name, fn)
 
     def _register_configured(self, gates: Any, phase_hooks: Any) -> None:
         """Register the constructor's ``gates`` and ``phase_hooks`` through :meth:`add_gate` and
@@ -406,15 +422,19 @@ class TuningScheduler:
         if self._compiled.promotions:
             self._refuse_unsupported_promotion()
         self._refuse_unsupported_restore()
+        self._resolve_restore_choosers()
         self._refuse_unsupported_masks()
         if self._checkpoint is not None:
             for phase in self._schedule.values():
-                target = core_schedule.restore_best_depth(phase.get("restore"))
-                if target is not None:
-                    getattr(self._checkpoint, "keep_phase_best")(target)
+                for restore in core_schedule.restore_targets(phase.get("restore")):
+                    target = core_schedule.restore_best_depth(restore)
+                    if target is not None:
+                        getattr(self._checkpoint, "keep_phase_best")(target)
         self._max_depth = core_schedule.resolve_max_depth(self._max_depth_arg, len(self._schedule))
         self._refuse_unschedulable_params()
         core_phase.reshard_fsdp_modules(self.model)
+        if self._sharded:
+            self._refuse_tied_promotion()
         self._validate_layout()
         self._warn_unsynchronized_params()
         core_phase.freeze_module_tree(self.model, train_bn=False,
@@ -433,7 +453,8 @@ class TuningScheduler:
         self._fingerprints.setdefault(0, [])
         self._is_setup = True
         save_initial = self._checkpoint is not None and getattr(self._checkpoint, "save_initial", False)
-        keep_initial = any(p.get("restore") == "initial" for p in self._schedule.values())
+        keep_initial = any("initial" in core_schedule.restore_targets(p.get("restore"))
+                           for p in self._schedule.values())
         if save_initial or keep_initial:
             assert self._checkpoint is not None
             initial = self._write_checkpoint(self._interface.broadcast_object(self._checkpoint.path_for("initial")))
@@ -989,22 +1010,20 @@ class TuningScheduler:
     # ------------------------------------------------------------------------------------------------------------------
     def _advance(self, reason: str | None) -> None:
         """Close phase ``k`` and open ``k + 1``: restore the best (if configured), run phase ``k``'s end hooks and
-        its gates (a veto stops here), advance and pin the boundary best, restore a named state (if ``k + 1``
-        starts from one), run the new phase's start hooks, then thaw, refreeze and configure the optimizer."""
+        its gates (a veto stops here), advance and pin the boundary best, choose the restore (if ``k + 1``'s is
+        chosen) and restore what it names, or a named state (if ``k + 1`` starts from one), run the new phase's
+        start hooks, then thaw, refreeze and configure the optimizer."""
         prev = self._depth
-        restore = self._schedule[prev + 1].get("restore") or (
+        spec = self._schedule[prev + 1].get("restore")
+        chosen = isinstance(spec, Mapping)
+        # a chosen restore is decided after the end hooks and gates, which see the ended phase's last state
+        restore = core_schedule.RESTORE_NONE if chosen else spec or (
             core_schedule.RESTORE_BEST if self._restore_best else core_schedule.RESTORE_NONE)
         core_phase.reshard_fsdp_modules(self.model)
         schedulers = [s for s, _ in self._interface.get_lr_schedulers()]
         pre_state = core_optim.capture_lr_state(schedulers[0] if schedulers else None, self.optimizer)
         # restore before the end hooks, so they see the best state under either interface
-        best_depth = core_schedule.restore_best_depth(restore)
-        if restore == core_schedule.RESTORE_BEST:
-            restored_depth = self._restore_best_state()
-        elif best_depth is not None:
-            restored_depth = self._restore_best_state(best_depth)
-        else:
-            restored_depth = None
+        restored_depth = self._restore_saved_best(restore)
         self._end_phase(prev)
         if not self._run_gates(prev, final=False):
             return
@@ -1013,6 +1032,9 @@ class TuningScheduler:
         self._fingerprints.setdefault(self._depth, [])
         if self._checkpoint is not None and not self._externally_driven:
             self._pin_boundary(self._depth)
+        if chosen:
+            restore = self._choose_restore(self._depth, spec)
+            restored_depth = self._restore_saved_best(restore)
         if restore in core_schedule.NAMED_STATES:
             # after the end hooks and gates, which judge the phase that ended, and with its lr state, not the latest
             restored_depth, pre_state = self._restore_named_state(restore), None
@@ -1029,6 +1051,59 @@ class TuningScheduler:
         rank_zero_info(f"Fine-tuning advanced from phase {prev} to phase {self._depth}"
                        f"{f' ({reason})' if reason else ''}.")
 
+    def _restore_saved_best(self, restore: str) -> int | None:
+        """Restore the best checkpoint ``restore`` names (``best``, or one phase's ``best:<depth>``), returning the
+        depth it came from; ``None`` (restoring nothing) for ``none`` or a named state."""
+        if restore == core_schedule.RESTORE_BEST:
+            return self._restore_best_state()
+        best_depth = core_schedule.restore_best_depth(restore)
+        return self._restore_best_state(best_depth) if best_depth is not None else None
+
+    def _choose_restore(self, depth: int, spec: Mapping[str, Any]) -> str:
+        """Call phase ``depth``'s restore chooser (on global rank zero, its choice broadcast) and record its
+        choice.
+
+        Raises:
+            FTSConfigurationError: If the chooser returns a state that is not one of the phase's candidates.
+        """
+        name = spec[core_schedule.RESTORE_CHOOSE]
+        fn = self._restore_choosers.get(name) or self._imported_choosers[name]
+        candidates = core_schedule.restore_targets(spec)
+        cp = self._checkpoint
+        event = RestoreEvent(depth=depth, candidates=candidates, scores=self._candidate_scores(candidates),
+                             best_depth=cp.best_depth if cp else None, metrics=dict(self._last_metrics),
+                             gate_records=tuple(deepcopy(self._gate_records)),
+                             phase_configs={d: c for d, c in self._phase_configs.items() if d < depth},
+                             metadata=self._metadata, tuning_scheduler=self)
+        choice = None
+        if self._interface.is_global_zero:
+            rngs = fork_rngs(self._interface.rng_devices()) if self.isolate_rng else nullcontext()
+            with self._suspend_step_counting(), rngs:
+                choice = fn(event)
+        choice = self._interface.broadcast_object(choice)
+        if choice not in candidates:
+            raise FTSConfigurationError(
+                f"Restore chooser {name!r} ({describe_callable(fn)}) chose {choice!r} for phase {depth}, which is not"
+                f" one of its candidates {list(candidates)}.")
+        self._restore_choices.append({"depth": depth, "chooser": name, "fn": describe_callable(fn),
+                                      "candidates": list(candidates), "choice": choice})
+        rank_zero_info(f"Restore chooser {name!r} chose {choice!r} for phase {depth}.")
+        return choice
+
+    def _candidate_scores(self, candidates: Sequence[str]) -> dict[str, Tensor | None]:
+        """Each candidate's monitored value, where the checkpoint policy records one."""
+        cp = self._checkpoint
+        scores: dict[str, Tensor | None] = {}
+        for candidate in candidates:
+            best_depth = core_schedule.restore_best_depth(candidate)
+            if cp is not None and candidate == core_schedule.RESTORE_BEST:
+                scores[candidate] = cp.best_score
+            elif cp is not None and best_depth is not None:
+                scores[candidate] = getattr(cp, "best_score_for_depth")(best_depth)
+            else:
+                scores[candidate] = None
+        return scores
+
     def _apply_promotions(self, depth: int) -> None:
         """Promote the tensors phase ``depth`` names in its ``promote`` key (when the phase starts, after its start
         hooks and before its thaw), through the view's ``promote`` or the default materialization, and record each
@@ -1043,23 +1118,104 @@ class TuningScheduler:
         for name, role in promoted.items():
             by_role.setdefault(role, []).append(name)
         for role, names in by_role.items():
-            before = dict(self.model.named_parameters(remove_duplicate=False))
-            unsaved = set(self._view.checkpoint_state_dict())
-            self._view.promote(names, role)
-            after = dict(self.model.named_parameters(remove_duplicate=False))
-            # every checkpoint key the promotion adds (the promoted tensors, and aliases a materialization untied),
-            # by its value now: a checkpoint saved before the promotion lacks it
-            state = self._view.checkpoint_state_dict()
-            added = [k for k in state if k not in unsaved]
-            if not added:
-                raise FTSConfigurationError(
-                    f"After promoting {sorted(names)}, {type(self._view.view).__name__}'s checkpoint state still leaves"
-                    " them out, so they would never be checkpointed.")
-            for k in added:
-                self._promoted_values[k] = state[k].detach().to("cpu", copy=True)
+            materialized = (self._promote_sharded if self._sharded else self._promote_unsharded)(names, role)
             self._promotions.append({"depth": depth, "names": sorted(names), "from": "artifact", "to": role,
-                                     "materialized": sorted(n for n in names if after[n] is not before[n])})
+                                     "materialized": materialized})
             rank_zero_info(f"Phase {depth} promoted {sorted(names)} from `artifact` to `{role}`.")
+
+    def _promote_unsharded(self, names: Sequence[str], role: str) -> list[str]:
+        """Promote ``names`` to ``role`` through the view, record each value the promotion adds to a checkpoint,
+        and return the names it gave storage of their own."""
+        assert self._view is not None
+        before = dict(self.model.named_parameters(remove_duplicate=False))
+        unsaved = set(self._view.checkpoint_state_dict())
+        self._view.promote(names, role)
+        after = dict(self.model.named_parameters(remove_duplicate=False))
+        # every checkpoint key the promotion adds (the promoted tensors, and aliases a materialization untied), by its
+        # value now: a checkpoint saved before the promotion lacks it
+        state = self._view.checkpoint_state_dict()
+        added = [k for k in state if k not in unsaved]
+        if not added:
+            raise FTSConfigurationError(
+                f"After promoting {sorted(names)}, {type(self._view.view).__name__}'s checkpoint state still leaves"
+                " them out, so they would never be checkpointed.")
+        for k in added:
+            self._promoted_values[k] = state[k].detach().to("cpu", copy=True)
+        return sorted(n for n in names if after[n] is not before[n])
+
+    def _promote_sharded(self, names: Sequence[str], role: str) -> list[str]:
+        """Promote ``names``, parameters of a sharded model, to ``role`` in place, and record the part of each
+        value this process holds.
+
+        The placement (FSDP2 or tensor parallelism) holds on to the parameters it registered, so none is
+        replaced: only their role changes.
+        """
+        assert self._view is not None
+        core_phase.reshard_fsdp_modules(self.model)  # a start hook may have left unsharded parameters registered
+        before = live_tensors(self.model)
+        if self._view.overrides("promote"):
+            self._view.promote(names, role)
+            after = live_tensors(self.model)
+            replaced = sorted(n for n in names if after.get(n) is not before[n])
+            if replaced:
+                raise FTSConfigurationError(
+                    f"{type(self._view.view).__name__}.promote replaced the parameters {replaced} of a sharded model:"
+                    " the placement holds the ones it registered, so a promotion must keep them.")
+        else:
+            self._promoted_in_place.update(dict.fromkeys(names, role))
+        self._promoted_values.update({n: local_value(before[n]) for n in names})
+        return []
+
+    def _refuse_tied_promotion(self) -> None:
+        """A promoted parameter that shares its tensor would need one of its own, which replaces a parameter the
+        sharded model's placement registered."""
+        assert self._compiled is not None
+        promoted = {n for ps in self._compiled.promotions.values() for n in ps}
+        tied = tied_names(self.model, sorted(promoted))
+        if tied:
+            raise FTSConfigurationError(
+                "A sharded model's tied parameters cannot be promoted, since each would need storage of its own:"
+                f" {tied} (each with the names it shares its tensor with). Untie them before sharding the model.")
+
+    def _promoted_since(self, path: str) -> set[str]:
+        """The wrapper-free names of the tensors promoted since the sharded checkpoint at ``path`` was saved: each
+        an ``artifact`` tensor then, so it was not saved."""
+        if not self._promoted_values:
+            return set()
+        import torch.distributed.checkpoint as dcp
+
+        saved = dcp.FileSystemReader(path).read_metadata().state_dict_metadata
+        return {canonical_fqn(k) for k in self._promoted_values} - {
+            canonical_fqn(k[len("model."):]) for k in saved if k.startswith("model.")}
+
+    def _promoted_tensors(self, names: Iterable[str] | None = None) -> dict[str, tuple[Tensor, Tensor]]:
+        """Each promoted tensor (of the wrapper-free ``names``, when given) and its value at promotion, by its
+        wrapper-free name, in the same order on every rank."""
+        live = {canonical_fqn(n): t for n, t in live_tensors(self.model).items()}
+        values = {canonical_fqn(k): v for k, v in self._promoted_values.items()}
+        return {k: (live[k], values[k]) for k in sorted(values if names is None else set(names) & set(values))}
+
+    def _load_promoted_values(self, path: str) -> None:
+        """Read the values at promotion :meth:`save` wrote to the sharded checkpoint at ``path``, each process the
+        part it holds, whatever layout the checkpoint was saved under."""
+        if not self._promoted_values:
+            return
+        import torch.distributed.checkpoint as dcp
+
+        state = {k: in_layout_of(t, v) for k, (t, v) in self._promoted_tensors().items()}
+        dcp.load({"promoted": state}, checkpoint_id=path)
+        self._promoted_values = {k: local_value(state[canonical_fqn(k)]) for k in self._promoted_values}
+
+    def _load_process_values(self, saved: Mapping[str, Tensor]) -> None:
+        """Take the values at promotion a state dict holds, which are this process's own (a shard of each sharded
+        tensor)."""
+        for k, v in saved.items():
+            if k in self._promoted_values and v.shape != self._promoted_values[k].shape:
+                raise FTSConfigurationError(
+                    f"The saved state holds a value of shape {tuple(v.shape)} for the promoted tensor {k!r}, of which"
+                    f" this process holds {tuple(self._promoted_values[k].shape)}: the state was saved under another"
+                    " layout. Resume with `save` and `load`, which read each promoted value under any layout.")
+        self._promoted_values.update(saved)
 
     def _with_promoted_values(self, model_state: Mapping[str, Any]) -> Mapping[str, Any]:
         """``model_state`` (a checkpoint's), completed with the value at promotion of each tensor promoted since
@@ -1068,13 +1224,10 @@ class TuningScheduler:
         return {**model_state, **{k: self._promoted_values[k] for k in missing}} if missing else model_state
 
     def _refuse_unsupported_promotion(self) -> None:
-        """Promotion needs an unsharded model, and a view that translates checkpoint keys must own promotion, since
-        only it can report the promoted tensors in its checkpoint state."""
+        """A view that translates checkpoint keys must own promotion, since only it can report the promoted tensors
+        in its checkpoint state."""
         assert self._compiled is not None and self._view is not None
         phases = sorted(self._compiled.promotions)
-        if self._sharded:
-            raise FTSConfigurationError(
-                f"Phases {phases} `promote` tensors of a sharded model, which this release does not support.")
         translating = [m for m in ("checkpoint_state_dict", "load_checkpoint_state_dict") if self._view.overrides(m)]
         if translating and not self._view.overrides("promote"):
             raise FTSConfigurationError(
@@ -1084,22 +1237,54 @@ class TuningScheduler:
 
     def _refuse_unsupported_restore(self) -> None:
         """A phase restoring ``best`` or a named state needs a checkpoint policy to restore from, a named state one
-        that can keep it, and one phase's best (``best:<depth>``) one that can keep each phase's best."""
-        restores = {d: p["restore"] for d, p in self._schedule.items() if p.get("restore")}
-        saved = sorted(d for d, r in restores.items() if r != core_schedule.RESTORE_NONE)
+        that can keep it, and one phase's best (``best:<depth>``) one that can keep each phase's best.
+
+        A chosen restore needs what each of its candidates needs.
+        """
+        restores = {d: core_schedule.restore_targets(p.get("restore")) for d, p in self._schedule.items()}
+        saved = sorted(d for d, rs in restores.items() if any(r != core_schedule.RESTORE_NONE for r in rs))
         if saved and self._checkpoint is None:
             raise FTSConfigurationError(f"Phases {saved} `restore` a saved state, which needs a `checkpoint` policy.")
-        named = sorted(d for d, r in restores.items() if r in core_schedule.NAMED_STATES)
+        named = sorted(d for d, rs in restores.items() if any(r in core_schedule.NAMED_STATES for r in rs))
         if named and not (hasattr(self._checkpoint, "pin_state") and hasattr(self._checkpoint, "state_path")):
             raise FTSConfigurationError(
                 f"Phases {named} `restore` a named state, but {type(self._checkpoint).__name__} cannot keep one (it"
                 " needs `pin_state` and `state_path`, as `BestCheckpoint` has).")
-        per_phase = sorted(d for d, r in restores.items() if core_schedule.restore_best_depth(r) is not None)
+        per_phase = sorted(d for d, rs in restores.items()
+                           if any(core_schedule.restore_best_depth(r) is not None for r in rs))
         if per_phase and not (hasattr(self._checkpoint, "keep_phase_best")
                               and hasattr(self._checkpoint, "best_path_for_depth")):
             raise FTSConfigurationError(
                 f"Phases {per_phase} `restore` one phase's best, but {type(self._checkpoint).__name__} cannot keep"
                 " one (it needs `keep_phase_best` and `best_path_for_depth`, as `BestCheckpoint` has).")
+
+    def _resolve_restore_choosers(self) -> None:
+        """Resolve each chosen restore's chooser: a registered name, else a fully qualified import path.
+
+        Raises:
+            FTSConfigurationError: Naming the phases whose chooser is neither registered nor importable.
+        """
+        unresolved: dict[str, list[int]] = {}
+        for depth, phase in self._schedule.items():
+            spec = phase.get("restore")
+            if not isinstance(spec, Mapping):
+                continue
+            name = spec[core_schedule.RESTORE_CHOOSE]
+            if name not in self._restore_choosers:
+                fn: Any
+                try:
+                    fn = core_optim.resolve_class_path(name) if "." in name else None
+                except (ImportError, AttributeError, ValueError):
+                    fn = None
+                if callable(fn):
+                    self._imported_choosers[name] = fn
+                else:
+                    unresolved.setdefault(name, []).append(depth)
+        if unresolved:
+            listed = "; ".join(f"{name!r} (phases {depths})" for name, depths in unresolved.items())
+            raise FTSConfigurationError(
+                f"These restore choosers are neither registered (`restore_choosers`, `add_restore_chooser`) nor a"
+                f" fully qualified import path of a callable: {listed}.")
 
     def _refuse_unsupported_masks(self) -> None:
         """Gradient masks and transforms need an unsharded model: a sharded parameter's gradient is a shard, set by
@@ -1364,6 +1549,34 @@ class TuningScheduler:
         self._gates[handle.id] = (fn, rank_zero_only, isolate_rng)
         return handle
 
+    def add_restore_chooser(self, name: str, fn: Callable[[RestoreEvent], str]) -> None:
+        """Register a restore chooser under ``name``, for the phases whose ``restore`` is chosen: ``{"choose":
+        name, "candidates": [<state>, ...]}``, the candidates being ``restore`` values (``best``, ``best:<depth>``,
+        ``none``, ``initial``; ``["best", "none"]`` by default).
+
+        At such a phase's boundary, after the ended phase's end hooks and gates (which see its last state, as with
+        ``restore: none``), ``fn(event)`` gets a :class:`~finetuning_scheduler.core.transitions.RestoreEvent` and
+        returns one of the candidates, which the phase then restores. It runs on global rank zero, its choice broadcast,
+        without disturbing the training random streams when ``isolate_rng`` is set. Each choice is recorded
+        (:attr:`restore_choices`) and saved with the tuning scheduler's state, so a resumed run keeps the choices it
+        made and calls the chooser only at boundaries it has not crossed. The chooser's import path is part of the
+        configuration hash.
+
+        A chosen restore may also name a chooser by its fully qualified import path, without registering it.
+
+        Raises:
+            FTSConfigurationError: If ``name`` is already registered or ``fn`` is not callable, or on an externally
+                driven tuning scheduler (see :meth:`attach`), whose framework decides restores.
+        """
+        if self._externally_driven:
+            raise FTSConfigurationError("Restore choosers are not supported on an externally driven tuning scheduler"
+                                        " in this release.")
+        if not isinstance(name, str) or not name or not callable(fn):
+            raise FTSConfigurationError(f"A restore chooser needs a name and a callable, got {name!r} and {fn!r}.")
+        if name in self._restore_choosers:
+            raise FTSConfigurationError(f"A restore chooser named {name!r} is already registered.")
+        self._restore_choosers[name] = fn
+
     def _run_gates(self, depth: int, final: bool) -> bool:
         if not self._gates:
             return True
@@ -1463,7 +1676,8 @@ class TuningScheduler:
                          "artifacts": deepcopy(self._artifacts),
                          "phase_config": self._schedule[self._depth].get("phase_config"),
                          "gate_records": list(self._gate_records), "fingerprints": deepcopy(self._fingerprints),
-                         "promotions": deepcopy(self._promotions)},
+                         "promotions": deepcopy(self._promotions),
+                         **({"restore_choices": deepcopy(self._restore_choices)} if self._restore_choices else {})},
         }
         if with_tensors:
             assert self._view is not None
@@ -1478,10 +1692,14 @@ class TuningScheduler:
         return payload
 
     def _write_checkpoint(self, path: str, extra: Mapping[str, Any] | None = None,
-                          rng_state: dict | None = None) -> str:
+                          rng_state: dict | None = None, resumable: bool = False) -> str:
         """Write the training state to ``path``: one file (rank zero) for an unsharded model; for a sharded model,
         a directory written by every rank through DCP, with the non-tensor state in ``fts_meta.pt`` and each rank's
-        random generator state (if given) beside it."""
+        random generator state (if given) beside it.
+
+        A ``resumable`` sharded checkpoint also holds the promoted
+        tensors' values at promotion (an unsharded one has them in the tuning scheduler's state, in ``extra``).
+        """
         path = os.path.normpath(os.fspath(path))  # `ckpt/` and `ckpt` are one checkpoint
         core_phase.reshard_fsdp_modules(self.model)
         # registered state (a data-loader position, for example) and random streams are per rank
@@ -1499,7 +1717,8 @@ class TuningScheduler:
             model_sd, optim_sd = self._distributed.state_dict(self.model, self.optimizer, exclude=self._artifact_keys,
                                                               quiesce=self._suspend_step_counting)
             optim_saved = optim_sd is not None
-            self._distributed.save({"model": model_sd, "optim": optim_sd}, tmp)
+            promoted = {k: in_layout_of(t, v) for k, (t, v) in self._promoted_tensors().items()} if resumable else {}
+            self._distributed.save({"model": model_sd, "optim": optim_sd, "promoted": promoted or None}, tmp)
             if self._interface.is_global_zero:
                 save_payload({**self._training_payload(with_tensors=False), "optim_saved": optim_saved,
                               "per_rank": per_rank, **(extra or {})}, os.path.join(tmp, META_FILE))
@@ -1552,11 +1771,17 @@ class TuningScheduler:
             if with_optimizer:
                 optimizer.state.clear()  # a checkpoint saved before any step restores an optimizer with no state
             # a sharded checkpoint loads through DCP whatever this model's layout (an unsharded model included), and
-            # artifact tensors are never saved, so they are the only model keys a load may miss
+            # artifact tensors are never saved, so they (those promoted since included) are the only model keys a load
+            # may miss
             reader = self._distributed if self._distributed.sharded else DTensorAdapter()
+            since = self._promoted_since(path)
             reader.load_state(path, self.model, optimizer,
                               load_optimizer=with_optimizer and meta.get("optim_saved", True),
-                              exclude=self._artifact_keys, quiesce=self._suspend_step_counting)
+                              exclude=lambda keys: self._artifact_keys(keys) | {k for k in keys
+                                                                                if canonical_fqn(k) in since},
+                              quiesce=self._suspend_step_counting)
+            for tensor, value in self._promoted_tensors(since).values():
+                put_back(tensor, value)
         else:
             if with_optimizer:
                 optimizer.load_state_dict(meta["optimizer"])
@@ -1766,10 +1991,15 @@ class TuningScheduler:
         failure: tuple[str, str] | None = None
         raised: BaseException | None = None
         self._interface.barrier("fts_export_best")
+        # gathered on every rank, before rank zero reads the checkpoint alone
+        since = self._promoted_since(best) if os.path.isdir(best) else set()
+        if since:
+            core_phase.reshard_fsdp_modules(self.model)  # a forward-only pass may have left full parameters registered
+        promoted = {k: full_value(t, v) for k, (t, v) in self._promoted_tensors(since & set(export_roles)).items()}
         if self._interface.is_global_zero:
             try:
                 meta = self._read_meta(best)
-                tensors = self._read_checkpoint_tensors(best, meta, names)
+                tensors = self._read_checkpoint_tensors(best, meta, names, promoted)
                 metadata = {**meta.get("metadata", {}), "source": best, "best_depth": cp.best_depth,
                             "best_score": float(cp.best_score) if cp.best_score is not None else None,
                             "config_hash": meta.get("config_hash"), "versions": meta.get("versions")}
@@ -1790,12 +2020,14 @@ class TuningScheduler:
             raise RuntimeError(f"`export_best` failed on global rank zero: {kind}: {message}")
         return result
 
-    def _read_checkpoint_tensors(self, path: str, meta: Mapping[str, Any], names: Sequence[str]) -> dict[str, Tensor]:
+    def _read_checkpoint_tensors(self, path: str, meta: Mapping[str, Any], names: Sequence[str],
+                                 promoted: Mapping[str, Tensor]) -> dict[str, Tensor]:
         """The full values of the model state ``names`` in the checkpoint at ``path`` (whose metadata is ``meta``),
         keyed by their wrapper-free names and read on this process alone (call it on one rank), without touching
         the live model.
 
-        A tensor promoted after the checkpoint was saved takes its value at promotion.
+        A tensor promoted after the checkpoint was saved takes its value at promotion (for a sharded checkpoint, its
+        full value in ``promoted``).
         """
         if not meta.get("sharded"):
             state = self._with_promoted_values(meta["model"])
@@ -1809,12 +2041,14 @@ class TuningScheduler:
 
         saved = dcp.FileSystemReader(path).read_metadata().state_dict_metadata
         keys, missing = _checkpoint_keys(names, [k[len("model."):] for k in saved if k.startswith("model.")])
+        missing = [n for n in missing if canonical_fqn(n) not in promoted]
         if missing:
             raise FTSConfigurationError(f"The best checkpoint does not hold {missing}.")
         model_state = {k: torch.empty(saved[f"model.{k}"].size, dtype=saved[f"model.{k}"].properties.dtype)
                        for k in keys.values()}
-        dcp.load({"model": model_state}, checkpoint_id=path, no_dist=True)
-        return {canonical_fqn(n): model_state[k] for n, k in keys.items()}
+        if model_state:
+            dcp.load({"model": model_state}, checkpoint_id=path, no_dist=True)
+        return {**{canonical_fqn(n): model_state[k] for n, k in keys.items()}, **promoted}
 
     def save(self, path: str | os.PathLike) -> str:
         """Save everything needed to resume exactly: the tuning scheduler's state, the model, optimizer, lr schedulers,
@@ -1831,8 +2065,11 @@ class TuningScheduler:
         self._require_setup()
         self._refuse_externally_driven("save", resume=True)
         rng_state = capture_rng_state(self._interface.rng_devices()) if self.capture_rng else None
-        path = self._write_checkpoint(os.fspath(path), extra={"tuning_scheduler": self.state_dict()},
-                                      rng_state=rng_state)
+        state = self.state_dict()
+        if self._sharded:
+            state["promoted_values"] = {}  # this rank's shards: every rank writes its own through DCP instead
+        path = self._write_checkpoint(os.fspath(path), extra={"tuning_scheduler": state}, rng_state=rng_state,
+                                      resumable=True)
         self._checkpoint_hook("mark_resume_point")  # keep the checkpoints this save refers to until the next one
         return path
 
@@ -1850,6 +2087,7 @@ class TuningScheduler:
         self.load_state_dict(meta["tuning_scheduler"])
         self._restore_checkpoint(path, restore_optimizer=True, statefuls="all", meta=meta)
         if meta.get("sharded"):
+            self._load_promoted_values(path)
             rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
             rng_file = os.path.join(path, f"rng_rank{rank}.pt")
             if os.path.exists(rng_file):
@@ -2028,8 +2266,11 @@ class TuningScheduler:
             "address_references": list(self._address_references),
             "config_hash": self.config_hash,
             "gate_records": list(self._gate_records),
+            # only when a restore was chosen, so a schedule without chosen restores saves what it always has
+            **({"restore_choices": deepcopy(self._restore_choices)} if self._restore_choices else {}),
             "promotions": deepcopy(self._promotions),
-            # the promoted tensors' values at promotion, which a resume cannot recompute (start hooks are not replayed)
+            # the promoted tensors' values at promotion, which a resume cannot recompute (start hooks are not
+            # replayed); of a sharded tensor, the part this process holds
             "promoted_values": dict(self._promoted_values),
             "ended_depths": sorted(self._ended_depths),
             "checkpoint": self._checkpoint.state_dict() if self._checkpoint is not None else None,
@@ -2070,7 +2311,7 @@ class TuningScheduler:
             self._depth = depth
             self._apply_promotions(depth)  # before the state loads: promoted tensors are checkpointed only from then
             self._executor.configure_phase(depth, depth - 1, depth_sync=False, pre_state=None)
-        self._promoted_values.update(state_dict.get("promoted_values", {}))
+        self._load_process_values(state_dict.get("promoted_values", {}))
         self._depth = state_dict["depth"]
         self._interface.load_counters(state_dict["epoch"], state_dict["global_step"])  # type: ignore[attr-defined]
         self._phase_start_epoch, self._phase_start_step = state_dict["phase_start_epoch"], state_dict[
@@ -2080,6 +2321,7 @@ class TuningScheduler:
         self._policy.load_state_dict(state_dict["policy"])
         self._fingerprints = deepcopy(state_dict["fingerprints"])
         self._gate_records = list(state_dict.get("gate_records", []))
+        self._restore_choices = deepcopy(list(state_dict.get("restore_choices", [])))
         self._ended_depths = set(state_dict.get("ended_depths", []))
         if state_dict.get("finished") and not self._should_stop:
             # saved after `train_end`: resuming reopens the run, so the phase's end hooks run again at its real end
@@ -2124,6 +2366,11 @@ class TuningScheduler:
             "fingerprint_batches": self.fingerprint_batches,
             "metadata": self._metadata,
             **self._view_config(),
+            # only when registered, so the hash of a configuration without restore choosers is unchanged (a chooser
+            # named by import path is described by the schedule itself)
+            **({"restore_choosers": {name: describe_callable(fn)
+                                     for name, fn in sorted(self._restore_choosers.items())}}
+               if self._restore_choosers else {}),
         }
 
     def _view_config(self) -> dict[str, Any]:
@@ -2218,7 +2465,7 @@ class TuningScheduler:
         """Physical parameter and buffer names mapped to roles (anything unlisted is ``base``)."""
         if self._compiled is not None:
             assert self._view is not None
-            return {**self._compiled.roles, **self._view.promoted}
+            return {**self._compiled.roles, **self._view.promoted, **self._promoted_in_place}
         return dict(self._view.roles()) if self._view is not None else {}
 
     @property
@@ -2270,6 +2517,12 @@ class TuningScheduler:
     @property
     def gate_records(self) -> list[dict[str, Any]]:
         return self._gate_records
+
+    @property
+    def restore_choices(self) -> list[dict[str, Any]]:
+        """Each chosen restore so far: the phase (``depth``), the chooser's name and import path (``chooser``,
+        ``fn``), its ``candidates`` and its ``choice``."""
+        return self._restore_choices
 
     @property
     def restored_count(self) -> int:

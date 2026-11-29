@@ -44,13 +44,13 @@ from torch import Tensor
 from finetuning_scheduler.core.dist import rank_zero_debug, rank_zero_info, rank_zero_warn
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 import venngram
-from venngram import is_address, ParamSpace, select
+from venngram import AddressBook, is_address, ParamSpace, select
 from venngram.address import parse as parse_address
 from venngram.address import references
 from venngram.errors import VenngramError
 from venngram.maps.schema import UNIT_SIDES
 from venngram.resolve import gradient_masks, split_of
-from venngram.support import SupportRecord, TuningSupport
+from venngram.support import SupportRecord
 
 from finetuning_scheduler.core.grad_masks import Transform
 from finetuning_scheduler.core.grad_transforms import op_transforms, transform_id
@@ -540,7 +540,7 @@ def _compile_transforms(depth: int, transforms: Mapping[str, Any], bound: BoundV
 
 
 def _treatment(name: str, sets: Mapping[str, Any], depth: int) -> Any:
-    """The treatment ``name`` of the schedule's address books (a :class:`venngram.recipe.Recipe`)."""
+    """The treatment ``name`` of the schedule's address books (a :class:`venngram.treatment.Treatment`)."""
     books = getattr(sets, "books", ())
     found = [b.treatments[name] for b in books if name in b.treatments]
     if len(found) != 1:
@@ -582,10 +582,10 @@ def _unit_doses(structure: Any, name: str, tensor: Tensor, doses: Mapping[tuple[
     return dim, units
 
 
-def _directions(recipe: Any, operand: str) -> Tensor:
+def _directions(treatment: Any, operand: str) -> Tensor:
     """A ``vector`` or ``subspace`` operand as directions, one per column (a subspace stacks them on its leading
     axis)."""
-    values, shape = recipe.operands[operand].load(recipe.base_dir or ".")
+    values, shape = treatment.operands[operand].load(treatment.base_dir or ".")
     directions = torch.tensor(values, dtype=torch.float64).reshape(shape)
     return directions if directions.dim() == 1 else directions.T
 
@@ -599,35 +599,35 @@ def _compile_treatment(depth: int, name: str, bound: BoundView, logical_names: S
     """Resolve the treatment phase ``depth``'s ``grad_transforms`` names to each physical tensor's transforms: its
     ``gradients`` ops in order, each on the trainable tensors its target set selects, as the built-ins
     (:func:`~finetuning_scheduler.core.grad_transforms.op_transforms`)."""
-    recipe = _treatment(name, addressing.sets, depth)
+    treatment = _treatment(name, addressing.sets, depth)
     where = f"Phase {depth}'s treatment `{name}`"
-    applied = [s for s in ("stages", "weights") if getattr(recipe, s)]
-    if applied or not recipe.gradients:
+    applied = [s for s in ("stages", "weights") if getattr(treatment, s)]
+    if applied or not treatment.gradients:
         what = f"has {' and '.join(f'`{s}`' for s in applied)}" if applied else "has no `gradients` section"
         raise FTSConfigurationError(f"{where} {what}: Fine-Tuning Scheduler applies a treatment's `gradients` ops"
                                     " (ops on parameter gradients), and nothing else.")
-    problems = support_record().check_recipe(recipe)
+    problems = support_record().check_treatment(treatment)
     problems += [f"gradients op {j} (`{op.op}`): an operand, which only `project` and `reject` take here"
-                 for j, op in enumerate(recipe.gradients) if op.operand is not None and op.op not in _SPAN_OPS]
+                 for j, op in enumerate(treatment.gradients) if op.operand is not None and op.op not in _SPAN_OPS]
     if problems:
         raise FTSConfigurationError(f"{where} asks for what Fine-Tuning Scheduler does not apply:"
                                     f" {'; '.join(problems)}.")
     structure = addressing.structure()
     out: dict[str, list[Transform]] = {}
-    for j, op in enumerate(recipe.gradients):
+    for j, op in enumerate(treatment.gradients):
         at = f"{where} op {j} (`{op.op}`)"
         physical = _transform_targets(f"@{op.target}", depth, bound, logical_names, roles, shared, addressing,
                                       trainable, f"treatment `{name}` op {j} (`{op.op}`, on `@{op.target}`)")
         doses = None
-        if op.target_kind(recipe.book) == "param_units":
+        if op.target_kind(treatment.book) == "param_units":
             if getattr(structure, "unit_dim", None) is None:
                 raise FTSConfigurationError(f"{at} acts on units of the tensors `@{op.target}` selects, whose unit axis"
                                             " only a view with a component map records (`venngram.view(model)`).")
             try:
-                doses = op.unit_doses(recipe.book, at)
+                doses = op.unit_doses(treatment.book, at)
             except VenngramError as err:
                 raise FTSConfigurationError(str(err)) from err
-        directions = _directions(recipe, op.operand) if op.operand is not None else None
+        directions = _directions(treatment, op.operand) if op.operand is not None else None
         for p in physical:
             if doses is not None:
                 dim, units = _unit_doses(structure, p, tensors[p], doses, at)
@@ -662,6 +662,13 @@ def _warn_addresses_experimental(schedule: Mapping[int, Mapping[str, Any]],
                    f" come from venngram {venngram.__version__} and may change in a future release. Parameter names"
                    " and regexes are unaffected.", stacklevel=3)
 
+
+#: The optional view member that checks an address book's model pins: ``check_book(book)`` raises (venngram's
+#: ``PinMismatchError``, from :meth:`venngram.AddressBook.check_pins`) when the models ``book`` pins, or a book it
+#: imports (:meth:`venngram.AddressBook.pins`), differ from the ones the view's model has loaded. It is Fine-Tuning
+#: Scheduler's, beside the protocol's optional members, and has no default: a view that lacks it cannot drive a pinned
+#: book's sets.
+CHECK_BOOK = "check_book"
 
 SUPPORT_RECORD_PATH = pathlib.Path(__file__).with_name("support_record.yaml")
 
@@ -708,41 +715,51 @@ def gradient_entries(schedule: Mapping[int, Mapping[str, Any]],
     return out
 
 
-@functools.cache
-def _mask_support(tuning: TuningSupport) -> TuningSupport:
-    """``tuning`` as it judges the sets a schedule uses under ``of: grad``, where a unit set is a gradient mask
-    rather than units to tune.
+def _check_pins(book: AddressBook, bound: BoundView, record: SupportRecord) -> tuple[SupportRecord, list[str]]:
+    """The support record ``book`` is judged by, and what to add to its refusals: the record with ``pins`` true
+    when the view checked the models the book pins, and the record as it is (which refuses a pinned book) when the
+    view defines no ``check_book``.
 
-    venngram's support check reads every unit set as units to tune, which the record refuses (it honours no ``units``
-    field, and declares ``units: none``), and its unit patterns name no gradient mask, so the refusal is lifted here
-    for those sets only.
+    Raises:
+        FTSConfigurationError: If the view refuses the book.
     """
-    return dataclasses.replace(tuning, fields=tuning.fields | {"units"}, units="unit-adapter")
-
-
-def _check_book_requirements(addresses: Mapping[str, Any] | None, naming_scheme: str,
-                             used: Collection[str] = (), used_as_grad: Collection[str] = ()) -> None:
-    """Refuse address books written in another vocabulary than the view's (``requires.naming_scheme``), and books
-    whose sets in ``used`` and ``used_as_grad`` (and the sets those reference) ask for something
-    :func:`support_record` does not honour.
-
-    A set in ``used_as_grad`` is referenced by an ``of: grad`` entry, so its unit sets are gradient masks.
-    """
-    record = support_record()
+    if not book.pins():
+        return record, []
+    if not bound.defines(CHECK_BOOK):
+        return record, [f"{type(bound.view).__name__} defines no `{CHECK_BOOK}`, so the models the book pins cannot be"
+                        " checked against the ones loaded"]
+    try:
+        bound.view.check_book(book)
+    except VenngramError as err:
+        raise FTSConfigurationError(f"The schedule's `addresses` do not apply through this view: {err}") from err
     assert record.tuning is not None
+    checked = dataclasses.replace(record.tuning, pins=True)
+    return dataclasses.replace(record, sections={**record.sections, "tuning": checked}), []
+
+
+def _check_book_requirements(addresses: Mapping[str, Any] | None, bound: BoundView, naming_scheme: str,
+                             used: Collection[str] = (), used_as_grad: Collection[str] = ()) -> None:
+    """Refuse address books written in another vocabulary than the view's (``requires.naming_scheme``), books that
+    pin models the view does not check or that differ from the ones it has loaded (``requires.base_model`` and
+    ``requires.latent_models``), and books whose sets in ``used`` and ``used_as_grad`` (and the sets those
+    reference) ask for something :func:`support_record` does not honour.
+
+    A set in ``used_as_grad`` is referenced by an ``of: grad`` entry, so venngram judges its unit sets as gradient
+    masks (``masked``); a set in ``used`` is used as values, so its unit sets are refused even where the book masks
+    them elsewhere.
+    """
     for book in getattr(addresses, "books", ()):
         try:
             book.check_requires(naming_scheme=naming_scheme)
         except VenngramError as err:
             raise FTSConfigurationError(f"The schedule's `addresses` do not apply through this view: {err}") from err
+        record, unchecked = _check_pins(book, bound, support_record())
+        assert record.tuning is not None
         own = set(book.sets())
-        refusals = record.check_book(book, sets=sorted(set(used) & own))
-        if set(used_as_grad) & own:
-            masked = _mask_support(record.tuning).check_book(book, sets=sorted(set(used_as_grad) & own))
-            refusals += [r for r in masked if r not in refusals]
+        refusals = record.check_book(book, sets=sorted(set(used) & own), masked=sorted(set(used_as_grad) & own))
         if refusals:
             raise FTSConfigurationError("The schedule's `addresses` ask for what Fine-Tuning Scheduler does not tune:"
-                                        "\n  " + "\n  ".join(refusals))
+                                        "\n  " + "\n  ".join(refusals + unchecked))
 
 
 def compile_schedule(schedule: Mapping[int, Mapping[str, Any]], view: Any, *, legacy: bool = False,
@@ -766,6 +783,9 @@ def compile_schedule(schedule: Mapping[int, Mapping[str, Any]], view: Any, *, le
     second time; a ``refreeze`` drops the mask with the tensor. A book's unit sets are judged as gradient masks in the
     sets an ``of: grad`` entry uses, and as units to tune (refused) elsewhere.
 
+    A book that pins the models it was written against applies only through a view that defines ``check_book`` and
+    whose check passes (see :data:`CHECK_BOOK`).
+
     A phase's ``grad_transforms`` entries resolve the same way, to tensors trainable once the phase is in place, each
     with its transforms and the rows its entry's gradient unit set keeps (:attr:`CompiledPhase.transforms`); they apply
     until a later phase states its own (:meth:`CompiledSchedule.transforms_at`). A phase's ``grad_transforms`` naming a
@@ -784,7 +804,8 @@ def compile_schedule(schedule: Mapping[int, Mapping[str, Any]], view: Any, *, le
         The compiled schedule.
 
     Raises:
-        FTSConfigurationError: If an address book requires another naming scheme than the view's; an entry resolves
+        FTSConfigurationError: If an address book requires another naming scheme than the view's, or pins models
+            that the view cannot check or that differ from the ones it has loaded; an entry resolves
             to nothing or an address does not resolve; phases share storage
             (unless ``legacy``); a phase schedules a ``fitted`` or ``artifact`` tensor; a phase promotes a tensor
             that is not an ``artifact`` one; a phase schedules quantized or packed tensors through logical names
@@ -804,7 +825,7 @@ def compile_schedule(schedule: Mapping[int, Mapping[str, Any]], view: Any, *, le
     grads = gradient_entries(schedule, addresses)
     by_value = {d: {**p, "params": [e for e in p.get("params") or [] if e not in grads.get(d, ())]}
                 for d, p in schedule.items()}
-    _check_book_requirements(addresses, support.naming_scheme, referenced_sets(by_value),
+    _check_book_requirements(addresses, bound, support.naming_scheme, referenced_sets(by_value),
                              referenced_sets({d: {"params": es} for d, es in grads.items()}))
     root = bound.root
     tensors = dict(root.named_parameters())
