@@ -1,6 +1,6 @@
 # PEFT's LoRA tensors (lora_A, lora_B, the embedding variants, and DoRA's magnitude vector) as adapters. The seed
 # registry publishes this overlay map; a test registry indexes this copy.
-schema_version: 4
+schema_version: 5
 overlay: peft.lora
 applies_when:
   module_classes: [peft.tuners.lora.layer.LoraLayer]

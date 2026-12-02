@@ -20,6 +20,7 @@ from functools import partial
 import pytest
 import torch
 import yaml
+from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 
 from finetuning_scheduler import CanonicalView, TuningScheduler
 from finetuning_scheduler.core.checkpoint import BestCheckpoint
@@ -293,7 +294,8 @@ def test_a_state_with_other_masks_is_refused(tmp_path):
 def test_a_gradient_phase_exports_as_a_set_of_gradients(tmp_path):
     fts = _fts({0: {"params": [MID_ROWS], "max_transition_epoch": 1}, 1: {"params": ["2.weight"]}})
     book = fts.export_book(tmp_path / "masked.yaml")
-    assert book["schema_version"] == 2 and book["sets"]["phase_0"] == {"module": "1", "units": [0, 2], "of": "grad"}
+    assert book["schema_version"] == BOOK_SCHEMA
+    assert book["sets"]["phase_0"] == {"module": "1", "units": [0, 2], "of": "grad"}
     assert yaml.safe_load((tmp_path / "masked.yaml").read_text()) == book
     replay = _compiled({0: {"params": ["@phase_0"], "max_transition_epoch": 1}, 1: {"params": ["@phase_1"]}},
                        addresses=load_address_sets(str(tmp_path / "masked.yaml")))

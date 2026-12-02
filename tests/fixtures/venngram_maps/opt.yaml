@@ -1,7 +1,7 @@
 # OPT (transformers `OPTForCausalLM`). Pre-norm blocks (the default `do_layer_norm_before`) whose MLP is not a module of
 # its own: `fc1` and `fc2` sit on the layer, so there is no `mlp` row, only `mlp.in` and `mlp.out`. The sizes that
 # project between a smaller embedding and the hidden width (`project_in`, `project_out`) are not mapped.
-schema_version: 2
+schema_version: 7
 architecture: OPTForCausalLM
 properties:
   sandwich_norms: false

@@ -21,6 +21,7 @@ import pytest
 import torch
 import venngram
 import yaml
+from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 from venngram.ops import op_cases
 from venngram.operands import write_operands
 
@@ -209,7 +210,7 @@ def _keys(compiled):
 def test_a_treatment_a_phase_names_is_copied_into_the_exported_book(tmp_path):
     # the concept in a sidecar beside the schedule's book, read inline into the exported one
     sha = write_operands(tmp_path / "dirs.safetensors", {"concept": (CONCEPT, [4])})
-    book = {"schema_version": 4, "name": "calm-book", **copy.deepcopy(BOOK)}
+    book = {"schema_version": BOOK_SCHEMA, "name": "calm-book", **copy.deepcopy(BOOK)}
     book["treatments"]["calm"]["operands"]["concept"] = {"file": "dirs.safetensors", "key": "concept", "sha256": sha,
                                                          "shape": [4], "basis": "out"}
     (tmp_path / "book.yaml").write_text(yaml.safe_dump(book), encoding="utf-8")

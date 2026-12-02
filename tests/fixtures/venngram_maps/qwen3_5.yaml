@@ -7,7 +7,7 @@
 # The linear attention's projections use names of their own (`linear_attn.*`): the shared vocabulary has none for
 # them. The softmax attention's `q_proj` also produces the output gate, so it is twice the usual width (the
 # `verification:` section below says so, and TransformerLens slices the same half).
-schema_version: 3
+schema_version: 7
 architecture: Qwen3_5ForConditionalGeneration
 properties:
   sandwich_norms: false
