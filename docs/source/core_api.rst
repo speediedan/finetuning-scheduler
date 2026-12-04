@@ -27,6 +27,7 @@ are not documented as public API.
     strategies.dtensor
     strategies.fsdp2
     strategies.plan
+    strategies.experts
     testing.conformance
     testing.fixtures
     core.schedule
