@@ -17,6 +17,12 @@ The :class:`~finetuning_scheduler.strategies.base.DistributedAdapter` for a mode
 without FSDP2 (tensor parallelism): its state is read and written through ``torch.distributed.checkpoint`` (DCP) and
 its state-dict utilities, by every rank.
 
+A ``DTensor`` whose placement is a ``_StridedShard`` (each rank's local tensor holds several chunks of the global one,
+as :class:`~finetuning_scheduler.strategies.experts.ExpertTensorParallel` splits packed gate and up projections) goes
+to and from DCP as a copy laid out as a plain ``Shard`` on the same dimension, so the checkpoint holds the global tensor
+in its own layout and loads under any other layout. Making the copy gathers that tensor on each rank for the moment
+it is redistributed.
+
 .. warning:: This is an experimental API and may change in a future release.
 """
 from collections.abc import Callable, Mapping, Sequence
@@ -27,6 +33,41 @@ from torch import nn
 from torch.optim import Optimizer
 
 from finetuning_scheduler.strategies.base import Feedback, mixed_dtensor_feedback, Quiesce, unresolved_feedback
+
+
+def _is_strided(t: Any) -> bool:
+    return type(t).__name__ == "DTensor" and any(type(p).__name__ == "_StridedShard" for p in t.placements)
+
+
+def _contiguous(obj: Any, pairs: list[tuple[Any, Any]] | None = None) -> Any:
+    """``obj`` with each ``_StridedShard`` ``DTensor`` in it replaced by a copy laid out as a plain ``Shard`` of
+    the same dimension; ``pairs`` collects each (original, copy).
+
+    DCP records one chunk per rank for a ``DTensor``, which a strided local tensor of several chunks is not, so it
+    refuses the save as overlapping chunks until it can write such tensors (pytorch/pytorch#203905).
+    """
+    if _is_strided(obj):
+        from torch.distributed.tensor import Shard
+
+        copy = obj.redistribute(placements=[Shard(p.dim) if type(p).__name__ == "_StridedShard" else p
+                                            for p in obj.placements])
+        if pairs is not None:
+            pairs.append((obj, copy))
+        return copy
+    if isinstance(obj, Mapping):
+        return {k: _contiguous(v, pairs) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_contiguous(v, pairs) for v in obj)
+    return obj
+
+
+def _put_back(pairs: list[tuple[Any, Any]]) -> None:
+    """Copy each loaded contiguous copy into its strided original, in the original's layout."""
+    import torch
+
+    with torch.no_grad():
+        for original, copy in pairs:
+            original.to_local().copy_(copy.redistribute(placements=original.placements).to_local())
 
 
 class DTensorAdapter:
@@ -57,7 +98,7 @@ class DTensorAdapter:
     def save(self, state: Mapping[str, Any], path: str) -> None:
         import torch.distributed.checkpoint as dcp
 
-        dcp.save({k: v for k, v in state.items() if v is not None}, checkpoint_id=path)
+        dcp.save(_contiguous({k: v for k, v in state.items() if v is not None}), checkpoint_id=path)
 
     def load_state(self, path: str, model: nn.Module, optimizer: Optimizer | None, *, load_optimizer: bool,
                    exclude: Callable[[Any], set[str]], quiesce: Quiesce = nullcontext) -> None:
@@ -87,7 +128,9 @@ class DTensorAdapter:
             # excluded (artifact) tensors are never saved, so they are the only model keys a load may miss
             excluded = exclude(state["model"].keys())
             state["model"] = {k: v for k, v in state["model"].items() if k not in excluded}
-            dcp.load(state, checkpoint_id=path)
+            pairs: list[tuple[Any, Any]] = []
+            dcp.load(_contiguous(state, pairs), checkpoint_id=path)
+            _put_back(pairs)
             if load_optimizer:
                 assert optimizer is not None
                 # `dcp.load` has already required every saved key; relax the per-parameter checks only for what is

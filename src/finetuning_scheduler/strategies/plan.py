@@ -44,10 +44,13 @@ style and its options, so a plan can live in YAML:
       output_layouts: replicate
       loss_parallel: {output_layouts: {shard: -1}, use_local_output: false}
 
-``style`` is ``colwise``, ``rowwise``, ``sequence``, ``prepare_input``, ``prepare_output`` or ``prepare_input_output``,
-and the other options are that style's keyword arguments. A layout is ``replicate``, ``{shard: <dim>}`` or null, or a
-list of those with one per argument. An entry's ``loss_parallel`` options override the others when the plan is applied
-with ``loss_parallel=True``, for use with ``torch.distributed.tensor.parallel.loss_parallel``.
+``style`` is ``colwise``, ``rowwise``, ``sequence``, ``prepare_input``, ``prepare_output``, ``prepare_input_output`` or
+``expert_tp``, and the other options are that style's keyword arguments. ``expert_tp``
+(:class:`~finetuning_scheduler.strategies.experts.ExpertTensorParallel`, no options) splits a mixture-of-experts module
+whose experts are stacked 3D weights, as transformers stores them; key it with a trailing ``$`` when the key is a
+regular expression, since the module's children would also match. A layout is ``replicate``, ``{shard: <dim>}`` or
+null, or a list of those with one per argument. An entry's ``loss_parallel`` options override the others when the plan
+is applied with ``loss_parallel=True``, for use with ``torch.distributed.tensor.parallel.loss_parallel``.
 
 .. warning:: This is an experimental API and may change in a future release.
 """
@@ -67,6 +70,7 @@ from torch.distributed.tensor.parallel import (
 from finetuning_scheduler.core.dist import rank_zero_warn
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 from finetuning_scheduler.strategies.base import Feedback
+from finetuning_scheduler.strategies.experts import ExpertTensorParallel
 
 # a plan key with this prefix selects modules by class rather than by name
 CLASS_SELECTOR = "class:"
@@ -74,7 +78,7 @@ CLASS_SELECTOR = "class:"
 # the parallel styles a tensor-parallel plan may name
 _TP_STYLES = {"colwise": ColwiseParallel, "rowwise": RowwiseParallel, "sequence": SequenceParallel,
               "prepare_input": PrepareModuleInput, "prepare_output": PrepareModuleOutput,
-              "prepare_input_output": PrepareModuleInputOutput}
+              "prepare_input_output": PrepareModuleInputOutput, "expert_tp": ExpertTensorParallel}
 
 __all__ = ["CLASS_SELECTOR", "parallelize_model", "phase_feedback", "plan_key_modules", "resolve_fsdp_plan",
            "resolve_ignored_params", "resolve_tp_plan", "shard_model"]
@@ -493,11 +497,18 @@ def parallelize_model(model: nn.Module, tp_mesh: Any, plan: Mapping[str, Mapping
         ``model``, parallelized.
 
     Raises:
-        FTSConfigurationError: If ``tp_mesh`` is not one-dimensional, or :func:`resolve_tp_plan` refuses the plan.
+        FTSConfigurationError: If ``tp_mesh`` is not one-dimensional, :func:`resolve_tp_plan` refuses the plan, or an
+            ``expert_tp`` entry selects a module the style cannot split (:meth:`ExpertTensorParallel.check`); either
+            refusal comes before any style is applied, so the model is left as it was.
     """
     if tp_mesh.ndim != 1:
         raise FTSConfigurationError(
             f"`parallelize_model` needs a one-dimensional mesh, not one with {tp_mesh.ndim} dimensions: pass the "
             "tensor-parallel dimension (`mesh['tensor_parallel']`)."
         )
-    return parallelize_module(model, tp_mesh, resolve_tp_plan(model, plan, loss_parallel=loss_parallel))
+    resolved = resolve_tp_plan(model, plan, loss_parallel=loss_parallel)
+    modules = dict(model.named_modules())
+    for n, style in resolved.items():
+        if isinstance(style, ExpertTensorParallel):
+            style.check(modules[n], tp_mesh.size(), name=n)
+    return parallelize_module(model, tp_mesh, resolved)

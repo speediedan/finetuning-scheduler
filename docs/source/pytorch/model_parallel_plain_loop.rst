@@ -114,8 +114,18 @@ with the keys relative to the ``Transformer`` here:
 Each key selects modules by name, by a regular expression matched from the start of the module name, or by
 ``class:<name>``. A regular expression also matches every name it is a prefix of, so end it with ``$`` to select one
 module rather than its children as well. ``style`` is ``colwise``, ``rowwise``, ``sequence``, ``prepare_input``,
-``prepare_output`` or ``prepare_input_output``, and the other options are that style's keyword arguments. A layout is
-``replicate``, ``{shard: <dim>}`` or null, or a list of those with one per argument.
+``prepare_output``, ``prepare_input_output`` or ``expert_tp``, and the other options are that style's keyword arguments.
+A layout is ``replicate``, ``{shard: <dim>}`` or null, or a list of those with one per argument.
+
+``expert_tp`` (:class:`~finetuning_scheduler.strategies.experts.ExpertTensorParallel`, no options) is for a
+mixture-of-experts module that stores its experts as stacked 3D weights, as transformers does (``gate_up_proj`` and
+``down_proj`` on one module), which ``colwise`` and ``rowwise`` cannot split. It splits every expert's intermediate
+dimension across the ranks and sums the module's output once, so the router and everything outside the module stay
+whole. Key it with ``$``, since an experts module has children:
+
+.. code-block:: yaml
+
+    'model\.layers\.\d+\.mlp\.experts$': {style: expert_tp}
 
 An entry's ``loss_parallel`` options override its others when ``parallelize_model`` is called with
 ``loss_parallel=True``. Above, the output layer then keeps its logits sharded over the vocabulary, for the
