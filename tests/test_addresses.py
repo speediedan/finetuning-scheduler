@@ -16,6 +16,7 @@ from functools import partial
 import pytest
 import torch
 import yaml
+from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 from lightning.pytorch import seed_everything
 from lightning.pytorch.demos.boring_classes import BoringModel
 from lightning.pytorch.utilities.exceptions import MisconfigurationException
@@ -95,7 +96,7 @@ def test_tuning_scheduler_runs_an_addressed_schedule():
 def test_tuning_scheduler_reads_address_books_relative_to_the_schedule_file(tmp_path):
     (tmp_path / "books").mkdir()
     (tmp_path / "books" / "lora.yaml").write_text(yaml.safe_dump(
-        {"schema_version": 1, "sets": {"top": {"role": "adapter", "layers": -1}}}))
+        {"schema_version": BOOK_SCHEMA, "sets": {"top": {"role": "adapter", "layers": -1}}}))
     sched = {"addresses": "books/lora.yaml", 0: {"params": ["@top"], "max_transition_epoch": 1},
              1: {"params": ["role:adapter - @top"]}}
     (tmp_path / "schedule.yaml").write_text(yaml.safe_dump(sched))
@@ -111,7 +112,7 @@ def test_address_books_listed_together_must_not_share_a_set_name(tmp_path):
              "lower": {"lower": {"role": "adapter", "layers": 0}, "adapters": {"role": "adapter"}},
              "mid": {"mid": {"role": "adapter", "layers": 1}}}
     for name, sets in books.items():
-        (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump({"schema_version": 1, "sets": sets}))
+        (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump({"schema_version": BOOK_SCHEMA, "sets": sets}))
     with pytest.raises(FTSConfigurationError, match=r"both define \['adapters'\]; import one of them"):
         load_address_sets(["upper.yaml", "lower.yaml"], tmp_path)
     assert set(load_address_sets(["upper.yaml", "mid.yaml"], tmp_path)) == {"upper", "adapters", "mid"}
@@ -136,7 +137,8 @@ def test_addresses_that_do_not_resolve_are_refused_by_name(schedule, match):
 
 def test_address_books_written_in_another_naming_scheme_are_refused_through_the_view(tmp_path):
     (tmp_path / "tl.yaml").write_text(yaml.safe_dump(
-        {"schema_version": 1, "requires": {"naming_scheme": "tl"}, "sets": {"q": {"name": r"blocks\.\d+\.attn\.W_Q"}}}))
+        {"schema_version": BOOK_SCHEMA, "requires": {"naming_scheme": "tl"},
+         "sets": {"q": {"name": r"blocks\.\d+\.attn\.W_Q"}}}))
     model = Blocks()
     view = CanonicalView(model, roles=adapter_roles(model))
     inline = {"requires": {"naming_scheme": "tl"}, "sets": {"top": {"role": "adapter", "layers": -1}}}
@@ -204,7 +206,7 @@ def test_the_lightning_callback_runs_an_addressed_schedule(tmp_path):
 
 def test_the_lightning_callback_reads_address_books_relative_to_the_schedule_file(tmp_path):
     seed_everything(42)
-    (tmp_path / "lora.yaml").write_text(yaml.safe_dump({"schema_version": 1,
+    (tmp_path / "lora.yaml").write_text(yaml.safe_dump({"schema_version": BOOK_SCHEMA,
                                                         "sets": {"top": {"role": "adapter", "layers": -1}}}))
     (tmp_path / "schedule.yaml").write_text(yaml.safe_dump(
         {"addresses": ["lora.yaml"], 0: {"params": ["@top"], "max_transition_epoch": 1},

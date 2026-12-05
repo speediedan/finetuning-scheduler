@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import yaml
+from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 
 from finetuning_scheduler.core.compile import compile_schedule
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
@@ -339,7 +340,7 @@ WHOLE = {
 
 def test_python_transforms_export_as_a_treatment_per_phase(tmp_path):
     book = _fts(WHOLE).export_book(tmp_path / "book.yaml", model=TOY)
-    assert book["schema_version"] == 4 and sorted(book["treatments"]) == ["phase_0"]
+    assert book["schema_version"] == BOOK_SCHEMA and sorted(book["treatments"]) == ["phase_0"]
     assert book["sets"]["phase_0_grad_0"] == {"all": [{"module": "1"}, {"of": "grad"}]}
     assert book["treatments"]["phase_0"] == {
         "model": TOY,

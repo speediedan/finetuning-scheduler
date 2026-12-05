@@ -26,17 +26,15 @@ Each phase's set is the union of its ``params`` entries, as written:
   Fine-Tuning Scheduler matches (``re.match``, a prefix match, where venngram's ``name`` matches in full). Names are in
   the view's vocabulary, so a book with any declares ``requires.naming_scheme``.
 
-A book declares the address book schema its contents need: 1 for plain selections, 2 for a set of gradients
-(``of: grad``), 6 for one using ``axis``, 7 for layers relative to the depth, and so on (:mod:`venngram.book` lists
-them). A phase of gradient addresses becomes a set of gradients. A phase mixing whole tensors and gradient addresses
+A book is written at venngram's current address book schema (``venngram.book.SCHEMA_VERSION``), the only one venngram
+reads. A phase of gradient addresses becomes a set of gradients. A phase mixing whole tensors and gradient addresses
 becomes one set uniting a value part and a gradient part, each value entry stating ``of: value``, and a phase of several
 gradient entries with unit sets one set whose disjuncts each give their own mask, united per tensor (venngram's
 ``mixed-sets`` and ``union-masks``, which Fine-Tuning Scheduler's support record declares). Either compiles back to the
 phase's masks.
 
 A phase's gradient transforms (``grad_transforms``) become a treatment of the book named after the phase's set
-(``phase_<depth>``), so a schedule reading the book names it (``grad_transforms: phase_1``), in an address book of
-schema 4 or later (the first that can hold a treatment's ``gradients``):
+(``phase_<depth>``), so a schedule reading the book names it (``grad_transforms: phase_1``):
 
 - the built-ins :class:`~finetuning_scheduler.core.grad_transforms.Scale`,
   :class:`~finetuning_scheduler.core.grad_transforms.Replace`, :class:`~finetuning_scheduler.core.grad_transforms.Add`,
@@ -57,7 +55,7 @@ schedule reading the book clears them itself.
 
 A book derived from address books fetched by reference records their exact references under ``derived_from``, and a
 book derived from books that pin the models they were written against (``requires.base_model`` and
-``requires.latent_models``) pins the same models (schema 8).
+``requires.latent_models``) pins the same models.
 
 .. warning:: This is an experimental API and may change in a future release.
 """
@@ -274,7 +272,7 @@ def schedule_book(schedule: Mapping[int, Mapping[str, Any]], *, name: str, addre
     book["sets"] = out_sets
     if treatments:
         book["treatments"] = treatments
-    try:  # an inline book without a schema takes the one its contents need
+    try:  # an inline book without a schema is read at venngram's current one
         needed = AddressBook.from_mapping(book, source="the exported book", inline=True).schema_version
     except VenngramError as err:
         raise FTSConfigurationError(f"The exported book does not load: {err}") from err

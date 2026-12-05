@@ -56,7 +56,7 @@ map helpers in the example suite.
    It runs `TunableViewConformance`, compiles the schedule and prints each phase's tensors. **Read them**: a schedule
    that compiles can still select the wrong tensors.
 
-3. **Write the schedule's sets once**, in an address book (`schema_version: 1`, `portability: family`, `sets:`), and
+3. **Write the schedule's sets once**, in an address book (`schema_version: 13`, `portability: family`, `sets:`), and
    reference them from the schedule (`addresses: <book>.yaml`, entries `@<set>`). See
    `src/fts_examples/tunable_views/config/`. venngram's `venngram-addressing` skill covers the grammar.
 

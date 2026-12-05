@@ -369,15 +369,16 @@ per phase (``phase_0``, ``phase_1``, ...), so a tuning setup can be published, i
 
 Names and regexes become ``name`` terms (a regex keeps Fine-Tuning Scheduler's prefix match), the book declares the
 view's naming scheme, books fetched by reference are recorded under ``derived_from``, and the models the schedule's
-books pin are pinned by the export too. The export declares the address book schema its contents need (2 for a set of
-gradients, 7 for layers relative to the depth, 8 for pins). A phase of gradient addresses becomes a set of gradients.
+books pin are pinned by the export too. The export is written at venngram's current address book schema, the only one
+venngram reads (older books are brought current with ``python -m venngram.migrate <book> --write``). A phase of
+gradient addresses becomes a set of gradients.
 Every phase is one set: a phase mixing whole tensors and gradient addresses (phase 1 of the :ref:`example
 above<tunable-views-gradient-masks>`) becomes a union of a value part, each value entry stating ``of: value``, and a
 gradient part, and a phase of several gradient entries with unit sets a union whose disjuncts each give their own mask.
 Either compiles back to the phase's masks, and the support record declares both readings (venngram's ``mixed-sets`` and
 ``union-masks``).
 
-A phase's gradient transforms become a treatment named after its set, ``phase_<depth>`` (schema 4 or later), so a
+A phase's gradient transforms become a treatment named after its set, ``phase_<depth>``, so a
 schedule reading the book names it (``grad_transforms: phase_1``). The built-ins ``Scale``, ``Replace``, ``Add``,
 ``Project`` and ``Reject`` become venngram's ``scale``, ``replace``, ``add``, ``project`` and ``reject`` ops, each on a
 set of the gradients its entry selects, with a span's directions inline. A treatment the phase names is copied, its
