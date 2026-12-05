@@ -1,7 +1,7 @@
 # Named sets for LoRA tuning of decoder language models, shared by every model family whose view reports roles,
 # layers and components (`venngram.view(model)` does for any architecture venngram has a map for, Llama- and OPT-style
 # models among them).
-schema_version: 1
+schema_version: 13
 name: decoder-lora-sets
 portability: family
 requires: {structure: vocabulary}

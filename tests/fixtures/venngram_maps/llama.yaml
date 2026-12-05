@@ -1,7 +1,7 @@
 # Llama family (transformers `LlamaForCausalLM`). Pre-norm blocks with a gated MLP.
-schema_version: 1
+schema_version: 7
 architecture: LlamaForCausalLM
-facts:
+properties:
   sandwich_norms: false
 components:
   embed:               {module: "model.embed_tokens",                          kind: embed}
