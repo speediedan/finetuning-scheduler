@@ -186,6 +186,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The Lightning commit CI and development installs pin moves from Lightning master (`84df182`, 2.7.0.dev) to the Lightning 2.6.6 release tag (`771017e`), so the 2.15 release branch is cut from a tree tested against the released Lightning it supports (`>=2.6.0,<2.7.0`) [#140](https://github.com/speediedan/finetuning-scheduler/issues/140).
+
 - finetuning-scheduler depends on venngram as published on PyPI (`venngram>=0.1.0,<0.2.0`), and its commit pins are retired: CI, the docs build and the CI lockfiles take venngram from PyPI like every other dependency [#140](https://github.com/speediedan/finetuning-scheduler/issues/140).
 
 - The venngram commit CI and the docs install moves to `b46eff8`, the code of its 0.1.0 release candidates: a gradient address whose unit sets sit under a difference or an intersection now compiles to the exact mask (venngram resolves it) instead of being refused, and a role key a view assigns that names neither a tensor nor a role is refused as a `RoleError` as well as a `TunableViewError` ([#140](https://github.com/speediedan/finetuning-scheduler/issues/140), [#236](https://github.com/speediedan/finetuning-scheduler/pull/236))
