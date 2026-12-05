@@ -6,7 +6,7 @@
 # multimodal projector is a declared kind, so a point inside either resolves or is refused by name. Module paths were
 # measured on the meta device from the transformers class, not recalled. SigLIP's attention-pooling head
 # (`vision_tower.head`) is not mapped: the released Gemma 3 checkpoints disable it (`vision_use_head: false`).
-schema_version: 2
+schema_version: 7
 architecture: Gemma3ForConditionalGeneration
 properties:
   sandwich_norms: true

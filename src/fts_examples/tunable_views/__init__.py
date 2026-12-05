@@ -17,8 +17,9 @@ cannot move it.
 """
 import os
 
-#: venngram's seed registry of verified maps, pinned to a revision (#176), the rules-shape rebuild of venngram#49.
-SEED_REGISTRY = "hub-dataset:speediedan/venngram-registry/index@d927d8736e4b2681a1f4291784ef697a53710b2a"
+#: venngram's seed registry of verified maps, pinned to a revision (#176): generation 20261129T040005Z-56e02334, which
+#: publishes every map at the current schema (venngram#165).
+SEED_REGISTRY = "hub-dataset:speediedan/venngram-registry/index@df16ef0165b393313701b7ac1c52af686f300467"
 
 
 def use_seed_registry() -> list[str]:

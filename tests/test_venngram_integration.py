@@ -19,6 +19,7 @@ from lightning.pytorch.callbacks import Callback
 from venngram import AddressBook
 from venngram.address import parse as parse_address
 from venngram.address import to_mapping
+from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 from venngram.conformance import check
 from venngram.errors import PinMismatchError
 from venngram.store import publish, Reference
@@ -33,7 +34,7 @@ from finetuning_scheduler.core.schedule import load_address_sets, same_documents
 from tests.test_addresses import _lightning_module, ADDRESSED, adapter_roles, Blocks, SGD
 from tests.test_legacy_adapter_contract import _trainer
 
-TOP = {"schema_version": 1, "name": "lora", "sets": {"top": {"role": "adapter", "layers": -1}}}
+TOP = {"schema_version": BOOK_SCHEMA, "name": "lora", "sets": {"top": {"role": "adapter", "layers": -1}}}
 
 
 @pytest.fixture(autouse=True)
@@ -71,9 +72,10 @@ def test_a_book_named_by_reference_is_fetched_pinned_and_recorded(tmp_path):
 def test_references_mix_with_paths_and_imports_by_reference_are_recorded(tmp_path):
     location = publish_books(tmp_path / "pub", {"books/lora.yaml": TOP})
     (tmp_path / "local.yaml").write_text(yaml.safe_dump({
-        "schema_version": 1, "imports": {"lora": f"{location}:books/lora.yaml"},
+        "schema_version": BOOK_SCHEMA, "imports": {"lora": f"{location}:books/lora.yaml"},
         "sets": {"rest": {"role": "adapter", "exclude": "@lora.top"}}}))
-    other = publish_books(tmp_path / "other", {"mid.yaml": {"schema_version": 1, "sets": {"mid": {"layers": 1}}}})
+    other = publish_books(tmp_path / "other",
+                          {"mid.yaml": {"schema_version": BOOK_SCHEMA, "sets": {"mid": {"layers": 1}}}})
     sets = load_address_sets(["local.yaml", f"{other}:mid.yaml"], tmp_path)
     assert {"rest", "lora.top", "mid"} <= set(sets)
     assert [Reference.parse(r).path for r in sets.references] == ["books/lora.yaml", "mid.yaml"]
@@ -166,7 +168,7 @@ def test_a_schedule_exports_as_a_book_that_selects_what_it_scheduled(tmp_path):
 def test_a_book_exported_from_fetched_sets_stands_alone_and_cites_them(tmp_path):
     """Sets fetched by reference, one guarded by `expect` and one a union referencing it, are inlined with their
     modifiers, so the exported book selects what the schedule did, and it cites the books it derives from."""
-    guarded = {"schema_version": 1, "name": "lora",
+    guarded = {"schema_version": BOOK_SCHEMA, "name": "lora",
                "sets": {"top": {"role": "adapter", "layers": -1, "expect": 1},
                         "upper": "@top | (role:adapter & layers:2)"}}
     location = publish_books(tmp_path / "pub", {"books/lora.yaml": guarded})
@@ -205,7 +207,8 @@ def test_exported_books_pass_venngram_conformance_against_the_support_record(tmp
     src.mkdir()
     (src / "blocks.yaml").write_text(yaml.safe_dump(fts.export_book(name="blocks")))
     (src / "support.yaml").write_text(SUPPORT_RECORD_PATH.read_text())
-    (src / "probe.yaml").write_text(yaml.safe_dump({"schema_version": 1, "sets": {"probe": {"point": "resid_post"}}}))
+    (src / "probe.yaml").write_text(
+        yaml.safe_dump({"schema_version": BOOK_SCHEMA, "sets": {"probe": {"point": "resid_post"}}}))
     publish("local", str(tmp_path / "pub"), src, documents=[("address_book", "blocks.yaml"),
                                                            ("address_book", "probe.yaml"),
                                                            ("support_record", "support.yaml")])
@@ -236,7 +239,8 @@ def test_a_book_reference_that_does_not_fetch_is_refused_before_anything_changes
 
 BASE = {"id": "org/base", "revision": "c5ebcd4"}
 SAE = {"release": {"sae_lens": "res-jb", "id": "layer_3"}}
-PINNED = {"schema_version": 8, "name": "pinned", "requires": {"base_model": BASE, "latent_models": {"sae": SAE}},
+PINNED = {"schema_version": BOOK_SCHEMA, "name": "pinned",
+          "requires": {"base_model": BASE, "latent_models": {"sae": SAE}},
           "sets": {"top": {"role": "adapter", "layers": -1}, "probe": {"point": "resid_post"},
                    "rows": {"role": "adapter", "layers": -1, "units": [0, 2]}}}
 LOADED = {"base_model": BASE, "latent_models": {"sae": SAE}}
@@ -258,7 +262,7 @@ class PinCheckingView(CanonicalView):
 def imports_pinned(tmp_path):
     """A book that pins nothing itself and imports ``PINNED``."""
     (tmp_path / "pinned.yaml").write_text(yaml.safe_dump(PINNED))
-    return {"schema_version": 1, "name": "importer", "imports": {"p": str(tmp_path / "pinned.yaml")},
+    return {"schema_version": BOOK_SCHEMA, "name": "importer", "imports": {"p": str(tmp_path / "pinned.yaml")},
             "sets": {"top": "@p.top"}}
 
 
@@ -303,7 +307,8 @@ def test_a_pinned_book_is_refused_through_a_view_that_checks_no_pins(imports_pin
 
 
 def test_every_pinned_book_of_a_schedule_is_checked_and_no_other(tmp_path):
-    other = {"schema_version": 8, "name": "other", "requires": {"base_model": {**BASE, "revision": "fffffff"}},
+    other = {"schema_version": BOOK_SCHEMA, "name": "other",
+             "requires": {"base_model": {**BASE, "revision": "fffffff"}},
              "sets": {"mid": {"role": "adapter", "layers": 1}}}
     for name, book in {"top": TOP, "pinned": {**PINNED, "sets": {"p": "role:adapter"}}, "other": other}.items():
         (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(book))
@@ -348,7 +353,7 @@ def test_a_book_exported_from_pinned_books_pins_the_same_models(tmp_path):
                                   1: {"params": ["head.weight"]}}, optimizer=SGD, view=PinCheckingView(model))
     fts.setup()
     book = fts.export_book(tmp_path / "exported.yaml")
-    assert book["schema_version"] == 8
+    assert book["schema_version"] == BOOK_SCHEMA
     assert book["requires"] == {"naming_scheme": "physical", **PINNED["requires"]}
     exported = load_address_sets(str(tmp_path / "exported.yaml"))
     replay = {0: {"params": ["@phase_0"]}, 1: {"params": ["@phase_1"]}}
@@ -363,7 +368,7 @@ def test_a_book_exported_from_pinned_books_pins_the_same_models(tmp_path):
                             ({"latent_models": {"sae": tc}}, "pin `latent_models.sae` differently")):
         (tmp_path / "pinned.yaml").write_text(yaml.safe_dump(PINNED))
         (tmp_path / "other.yaml").write_text(yaml.safe_dump(
-            {"schema_version": 8, "requires": {"base_model": BASE, **requires}, "sets": {"a": "layers:0"}}))
+            {"schema_version": BOOK_SCHEMA, "requires": {"base_model": BASE, **requires}, "sets": {"a": "layers:0"}}))
         sets = load_address_sets(["pinned.yaml", "other.yaml"], tmp_path)
         if match is None:
             pins = schedule_book({0: {"params": ["@top | @a"]}}, name="two", addresses=sets)["requires"]
@@ -373,14 +378,14 @@ def test_a_book_exported_from_pinned_books_pins_the_same_models(tmp_path):
             schedule_book({0: {"params": ["@top | @a"]}}, name="two", addresses=sets)
 
 
-@pytest.mark.parametrize("entry, schema", [
-    ("role:adapter", 1), ("role:adapter & of:grad", 2), ("role:adapter & layers:0.5d:", 7),
-    ({"role": "adapter", "units": [0], "axis": 1, "of": "grad"}, 6),
+@pytest.mark.parametrize("entry", [
+    "role:adapter", "role:adapter & of:grad", "role:adapter & layers:0.5d:",
+    {"role": "adapter", "units": [0], "axis": 1, "of": "grad"},
 ], ids=["plain", "of", "depth", "axis"])
-def test_an_exported_book_declares_the_schema_its_sets_need_and_loads(entry, schema):
+def test_an_exported_book_is_written_at_the_current_schema_and_loads(entry):
     addresses = load_address_sets({"sets": {"s": entry}})
     book = schedule_book({0: {"params": ["@s"]}}, name="exported", addresses=addresses)
-    assert book["schema_version"] == schema
+    assert book["schema_version"] == BOOK_SCHEMA
     loaded = AddressBook.from_mapping(book, source="exported").sets()
     assert to_mapping(loaded["phase_0"]) == to_mapping(addresses["s"])
 

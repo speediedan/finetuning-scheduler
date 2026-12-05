@@ -1,8 +1,8 @@
 # Gemma 3 text (transformers `Gemma3ForCausalLM`); same block layout as Gemma 2. Sandwich norms: a post-norm after each sublayer, so a
 # sublayer's CONTRIBUTION to the residual is the post-norm's output, not the raw module output.
-schema_version: 1
+schema_version: 7
 architecture: Gemma3ForCausalLM
-facts:
+properties:
   sandwich_norms: true
 components:
   embed:                {module: "model.embed_tokens",                            kind: embed}

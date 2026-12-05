@@ -1,7 +1,7 @@
 # GPT-2 (transformers `GPT2LMHeadModel`). Pre-norm blocks, no post-sublayer norms.
-schema_version: 1
+schema_version: 7
 architecture: GPT2LMHeadModel
-facts:
+properties:
   sandwich_norms: false
 components:
   embed:              {module: "transformer.wte",                kind: embed}
