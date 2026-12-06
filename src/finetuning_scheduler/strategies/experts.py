@@ -19,9 +19,10 @@ $(E, 2I, d)$ and ``down_proj`` of shape $(E, d, I)$, or each transposed, for $E$
 PyTorch's ``ColwiseParallel`` and ``RowwiseParallel`` split only ``nn.Linear`` and ``nn.Embedding`` modules, so a
 tensor-parallel plan cannot otherwise split these weights, although on such models they hold most of each layer.
 
-A plan names :class:`ExpertTensorParallel` as ``{style: expert_tp}`` (:func:`~finetuning_scheduler.strategies.plan.
-parallelize_model`). Key it with a trailing ``$`` when the key is a regular expression: an experts module has
-children (its activation) that the expression would also select.
+A plan names :class:`ExpertTensorParallel` as ``{style: expert_tp}`` and :class:`ExpertParallel` as
+``{style: expert_parallel}`` (:func:`~finetuning_scheduler.strategies.plan.parallelize_model`). Key either with a
+trailing ``$`` when the key is a regular expression: an experts module has children (its activation) that the
+expression would also select.
 
 .. warning:: This is an experimental API and may change in a future release.
 """
@@ -36,10 +37,12 @@ from torch.distributed.tensor.parallel import ParallelStyle
 
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 
-__all__ = ["ExpertTensorParallel"]
+__all__ = ["ExpertParallel", "ExpertTensorParallel"]
 
 # the forward arguments the style makes whole on every rank: the tokens' hidden states and their routing weights
 _EXPERT_INPUTS = ("hidden_states", "top_k_weights")
+# the forward arguments expert parallelism routes by: each token's hidden state, its experts and their weights
+_ROUTED_INPUTS = ("hidden_states", "top_k_index", "top_k_weights")
 # the layout flags transformers' experts decorator sets on the module
 _EXPERT_LAYOUT = ("has_gate", "has_bias", "is_transposed", "is_concatenated")
 # layouts the style cannot split, by the flag that declares them; `has_post_expert_norm` is set only by transformers
@@ -193,5 +196,174 @@ class ExpertTensorParallel(ParallelStyle):
             finally:
                 params.update(split)
             return _SumOutput.apply(output, group)
+
+        module.forward = forward
+
+
+def _whole(x: Any, group: Any) -> Any:
+    """``x`` whole on every rank, with a gradient summed across ranks (each rank's covers only its own work)."""
+    if isinstance(x, DTensor):  # its gradient is each rank's partial one, which the DTensor sums
+        return x.redistribute(placements=[Replicate()]).to_local(grad_placements=[Partial()])
+    return _SumInputGradient.apply(x, group) if isinstance(x, torch.Tensor) else x
+
+
+class _AllToAll(torch.autograd.Function):
+    """Rows exchanged between ranks: ``in_sizes[r]`` rows of ``x`` go to rank ``r`` and ``out_sizes[r]`` rows come
+    back from it. The backward sends each row's gradient back the way the row came."""
+
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, out_sizes: list[int], in_sizes: list[int], group: Any) -> torch.Tensor:
+        ctx.sizes, ctx.group = (out_sizes, in_sizes), group
+        out = x.new_empty((sum(out_sizes), *x.shape[1:]))
+        torch.distributed.all_to_all_single(out, x.contiguous(), out_sizes, in_sizes, group=group)
+        return out
+
+    @staticmethod
+    def backward(ctx: Any, *grads: torch.Tensor) -> tuple[torch.Tensor, None, None, None]:
+        out_sizes, in_sizes = ctx.sizes
+        grad = grads[0].contiguous()
+        back = grad.new_empty((sum(in_sizes), *grad.shape[1:]))
+        torch.distributed.all_to_all_single(back, grad, in_sizes, out_sizes, group=ctx.group)
+        return back, None, None, None
+
+
+class _GatherRows(torch.autograd.Function):
+    """Each rank's rows of a tensor written into the whole of it on every rank, and the backward that takes this
+    rank's rows of the whole tensor's gradient (the same on every rank, as for any whole tensor)."""
+
+    @staticmethod
+    def forward(ctx: Any, rows: torch.Tensor, start: int, total: int, group: Any) -> torch.Tensor:
+        ctx.span = (start, start + rows.shape[0])
+        whole = rows.new_zeros((total, *rows.shape[1:]))
+        whole[ctx.span[0]:ctx.span[1]] = rows
+        torch.distributed.all_reduce(whole, group=group)
+        return whole
+
+    @staticmethod
+    def backward(ctx: Any, *grads: torch.Tensor) -> tuple[torch.Tensor, None, None, None]:
+        return grads[0][ctx.span[0]:ctx.span[1]], None, None, None
+
+
+class ExpertParallel(ParallelStyle):
+    """Expert parallelism for a mixture-of-experts module whose experts are stacked along a first dimension of size
+    ``num_experts``: each rank holds a contiguous range of whole experts, and every routed token is computed by the
+    rank that holds its expert.
+
+    The ranks of a tensor-parallel mesh hold the same tokens, so each rank takes its own contiguous slice of them and
+    sends each (token, expert) pair to the expert's rank with one all-to-all; that rank runs the module's own forward
+    on the tokens it received, with its own experts (``num_experts`` reads the local count for the call); a second
+    all-to-all returns the results, which are weighted by the routing weights and summed per token, and the slices
+    are gathered so that the module's output is whole on every rank. Each token is computed once, and a thawed
+    expert's gradient comes only from the tokens routed to it.
+
+    The module's inputs (``hidden_states``, ``top_k_index``, ``top_k_weights``, the forward's argument names in
+    transformers' experts modules) are whole on every rank and their gradients are summed across ranks, so the
+    router and everything outside the module train as they would in one process. Every parameter of the module is
+    stacked per expert and split along its first dimension (``Shard(0)``), biases and per-expert norms included,
+    from the mesh rank ``src_data_rank`` (0 by default) as for PyTorch's styles.
+    """
+
+    def check(self, module: nn.Module, world_size: int, name: str | None = None) -> int:
+        """The module's number of experts.
+
+        Args:
+            module: The experts module.
+            world_size: The number of ranks that split it.
+            name: The module's name, for messages.
+
+        Raises:
+            FTSConfigurationError: If the module's forward does not take ``hidden_states``, ``top_k_index`` and
+                ``top_k_weights``, it has no ``num_experts``, any of its parameters is not stacked per expert along
+                its first dimension, or ``world_size`` ranks cannot split its experts evenly.
+        """
+        label = name or type(module).__name__
+        where = f"`tp_plan` gives '{label}' ({type(module).__name__}) the style 'expert_parallel'"
+        accepted = set(inspect.signature(module.forward).parameters)
+        if missing := [n for n in _ROUTED_INPUTS if n not in accepted]:
+            raise FTSConfigurationError(
+                f"{where}, which routes each token by the forward's {', '.join(_ROUTED_INPUTS)} arguments, as "
+                f"transformers' experts modules name them, but its forward takes no {' or '.join(missing)}. Leave it "
+                "out of the plan."
+            )
+        experts = getattr(module, "num_experts", None)
+        if not isinstance(experts, int) or experts < 1:
+            raise FTSConfigurationError(
+                f"{where}, which reads the module's `num_experts`, but the module has {experts!r}. Leave it out of the "
+                "plan."
+            )
+        params = dict(module.named_parameters(recurse=False))
+        unstacked = [f"`{n}` {tuple(p.shape)}" for n, p in params.items() if p.dim() < 2 or p.shape[0] != experts]
+        if not params or unstacked:
+            what = (f"{', '.join(unstacked)} {'is' if len(unstacked) == 1 else 'are'} not stacked that way" if params
+                    else "the module has no parameters")
+            raise FTSConfigurationError(
+                f"{where}, which splits every parameter of the module along its first dimension, one row per expert "
+                f"({experts} experts), but {what}. Leave it out of the plan, and end a regular expression key with `$` "
+                "so that it does not also select the experts module's children."
+            )
+        if experts % world_size:
+            raise FTSConfigurationError(
+                f"{where}, but its {experts} experts are not divisible by the {world_size} ranks. Use a mesh whose "
+                "size divides them, or leave the module out of the plan."
+            )
+        return experts
+
+    def _apply(self, module: nn.Module, device_mesh: Any) -> nn.Module:
+        """Replace the module's parameters with ``DTensor``\\ s split along the expert dimension over
+        ``device_mesh``, and its forward with one that routes each token to the rank holding its expert."""
+        experts = self.check(module, device_mesh.size())
+        for attr, whole in list(module.named_parameters(recurse=False)):
+            split = distribute_tensor(whole.data, device_mesh, [Shard(0)], src_data_rank=self.src_data_rank)
+            setattr(module, attr, nn.Parameter(split, requires_grad=whole.requires_grad))
+        self._install_forward(module, device_mesh.get_group(), experts // device_mesh.size())
+        return module
+
+    @staticmethod
+    def _install_forward(module: nn.Module, group: Any, local: int) -> None:
+        original = module.forward
+        signature = inspect.signature(original)
+        rank, ranks = torch.distributed.get_rank(group), torch.distributed.get_world_size(group)
+
+        def run_local(tokens: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
+            params: dict[str, Any] = module._parameters
+            split = {n: p for n, p in params.items() if isinstance(p, DTensor)}
+            experts = module.num_experts
+            # local tensors stand in for the parameters for the call; `to_local` passes their gradients back
+            params.update({n: p.to_local() for n, p in split.items()})
+            module.num_experts = local  # type: ignore[assignment]
+            try:
+                if tokens.shape[0] == 0:
+                    # no token came here; one zero row keeps this rank's experts and both exchanges in the backward
+                    out = original(tokens.sum(0, keepdim=True), ids.new_zeros((1, 1)),
+                                   tokens.new_ones((1, 1)))
+                    return out[:0]
+                return original(tokens, ids[:, None], tokens.new_ones((tokens.shape[0], 1)))
+            finally:
+                module.num_experts = experts  # type: ignore[assignment]
+                params.update(split)
+
+        @functools.wraps(original)
+        def forward(*args: Any, **kwargs: Any) -> Any:
+            bound = signature.bind(*args, **kwargs)
+            hidden = _whole(bound.arguments["hidden_states"], group)
+            weights = _whole(bound.arguments["top_k_weights"], group)
+            index = bound.arguments["top_k_index"]
+            index = index.full_tensor() if isinstance(index, DTensor) else index
+            total, top_k = index.shape
+            start, stop = (total * rank) // ranks, (total * (rank + 1)) // ranks
+            hidden_rows, index_rows, weight_rows = hidden[start:stop], index[start:stop], weights[start:stop]
+            # sorting this rank's (token, expert) pairs by expert groups them by the rank that holds it
+            flat = index_rows.reshape(-1)
+            order = torch.argsort(flat, stable=True)
+            send_counts = torch.bincount(flat, minlength=local * ranks).view(ranks, local)
+            recv_counts = torch.empty_like(send_counts)
+            torch.distributed.all_to_all_single(recv_counts, send_counts.contiguous(), group=group)
+            send_sizes, recv_sizes = send_counts.sum(1).tolist(), recv_counts.sum(1).tolist()
+            tokens = _AllToAll.apply(hidden_rows[order // top_k], recv_sizes, send_sizes, group)
+            ids = torch.arange(local, device=flat.device).repeat(ranks).repeat_interleave(recv_counts.reshape(-1))
+            results = _AllToAll.apply(run_local(tokens, ids), send_sizes, recv_sizes, group)
+            per_slot = results[torch.argsort(order)].view(stop - start, top_k, results.shape[-1])
+            rows = (per_slot * weight_rows.unsqueeze(-1)).sum(1).to(hidden_rows.dtype)
+            return _GatherRows.apply(rows, start, total, group)
 
         module.forward = forward
