@@ -54,6 +54,16 @@ def test_reading_the_other_layout_moves_the_output(gloo_pool):
 
 
 @GLOO
+def test_distributed_inputs_compute_what_plain_ones_do(gloo_pool):
+    """Inputs that arrive as ``DTensor``\\ s, replicated or split by token, give the output and the gradients the
+    whole module gives on plain inputs."""
+    record = assert_ranks_agree(gloo_pool.run(ep.dtensor_inputs, style="expert_tp"))
+    assert set(record) == {"replicated", "split"}
+    for name, rel in record.items():
+        assert max(rel.values()) <= TOL, (name, rel)
+
+
+@GLOO
 def test_weights_come_from_the_source_rank(gloo_pool):
     """Ranks holding different weights end with the mesh's rank 0's by default, and keep their own slices with
     ``src_data_rank = None``."""
@@ -81,6 +91,7 @@ def test_refusals_name_what_was_met_and_leave_the_model_whole(gloo_pool):
         "no_gate": "no gate",
         "indivisible": f"intermediate dimension ({ep.INTERMEDIATE + 1}) is not divisible by the 2 ranks",
         "inputs": "takes no top_k_weights",
+        "misdeclared": "are not stacked expert weights of the layout it declares (`is_transposed=True`)",
         "option": "has an option its style 'expert_tp' does not take",
         "mixed": "a bias",
     }

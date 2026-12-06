@@ -12,12 +12,13 @@ Overview
 ********
 
 Fine-Tuning Scheduler (FTS) supports custom strategy adapters via Python entry points, enabling third-party
-packages to extend FTS with specialized adapters for custom training strategies, model architectures,
-or parameter naming conventions (e.g. dynamic parameter views for latent space analysis).
-
-This plugin mechanism allows packages like `Interpretune <https://github.com/speediedan/interpretune>`_
-to provide adapters that integrate seamlessly with FTS without requiring modifications to the FTS
+packages to extend FTS with specialized adapters for custom training strategies, without modifying the FTS
 codebase itself.
+
+.. note::
+   To give parameters names of your own (an architecture-neutral vocabulary, or a composed model's latent spaces), use a
+   :ref:`tunable view<tunable-views>` rather than an adapter. Naming parameters through a strategy adapter is deprecated
+   since 2.15 and will be unsupported no earlier than 2.17 (see :ref:`tunable-views-renaming-adapters`).
 
 **Important Concepts:**
 
@@ -66,18 +67,38 @@ Entry points are discovered lazily during strategy setup (at the start of traini
 Usage Example
 *************
 
-Real-World Example: TransformerBridge Adapter
-==============================================
+A Custom Adapter
+================
 
-The Interpretune package provides a ``TransformerBridgeStrategyAdapter`` that enables clean
-TransformerLens-style parameter naming in FTS schedules. Here's how it's registered and used:
+This adapter adds a check of its own to schedule validation and leaves everything else to the base class:
 
-**Registration** (in Interpretune's ``pyproject.toml``):
+.. code-block:: python
+
+    # mypackage/adapters.py
+    from lightning.pytorch.utilities.exceptions import MisconfigurationException
+
+    from finetuning_scheduler.strategy_adapters import StrategyAdapter
+
+
+    class PhaseLimitAdapter(StrategyAdapter):
+        """Refuses a schedule with more than ``max_phases`` phases."""
+
+        def __init__(self, max_phases: int = 4) -> None:
+            super().__init__()
+            self.max_phases = max_phases
+
+        def validate_ft_sched(self) -> tuple[int, int]:
+            validated = super().validate_ft_sched()
+            if (phases := len(self.fts_handle.ft_schedule)) > self.max_phases:
+                raise MisconfigurationException(f"The schedule has {phases} phases, more than {self.max_phases}.")
+            return validated
+
+**Registration** (in the package's ``pyproject.toml``):
 
 .. code-block:: toml
 
     [project.entry-points."finetuning_scheduler.strategy_adapters"]
-    transformerbridge = "interpretune.adapters.transformer_lens:TransformerBridgeStrategyAdapter"
+    phase_limit = "mypackage.adapters:PhaseLimitAdapter"
 
 **Usage** (in training configuration):
 
@@ -85,21 +106,10 @@ TransformerLens-style parameter naming in FTS schedules. Here's how it's registe
 
     from finetuning_scheduler import FinetuningScheduler
 
-    # Map Lightning strategy flags to the adapter
-    # Multiple strategy flags can use the same adapter
     fts = FinetuningScheduler(
-        custom_strategy_adapters={
-            "single_device": "transformerbridge",  # Use entry point name
-            "auto": "transformerbridge",  # Same adapter for auto strategy
-            # Or use fully qualified paths:
-            # "single_device": "interpretune.adapters.transformer_lens:TransformerBridgeStrategyAdapter",
-            # "auto": "interpretune.adapters.transformer_lens.TransformerBridgeStrategyAdapter",
-        },
-        strategy_adapter_cfg={"use_tl_names": True},  # Adapter-specific config
+        custom_strategy_adapters={"single_device": "phase_limit"},  # Lightning strategy flag: entry point name
+        strategy_adapter_cfg={"max_phases": 3},  # passed to the adapter's ``__init__``
     )
-
-This allows schedules to use architecture-agnostic parameter names like ``blocks.9.attn.W_Q`` instead
-of verbose and architecture-dependent canonical names, while FTS handles the necessary translations automatically.
 
 **Key Points:**
 
@@ -107,9 +117,9 @@ of verbose and architecture-dependent canonical names, while FTS handles the nec
 - The same adapter can be mapped to multiple strategy flags
 - Three formats are supported for referencing adapters:
 
-  1. Entry point name: ``\"transformerbridge\"``
-  2. Colon-separated path: ``\"interpretune.adapters.transformer_lens:TransformerBridgeStrategyAdapter\"``
-  3. Dot-separated path: ``\"interpretune.adapters.transformer_lens.TransformerBridgeStrategyAdapter\"``
+  1. Entry point name: ``"phase_limit"``
+  2. Colon-separated path: ``"mypackage.adapters:PhaseLimitAdapter"``
+  3. Dot-separated path: ``"mypackage.adapters.PhaseLimitAdapter"``
 
 Creating Custom Adapters
 *************************
@@ -121,29 +131,29 @@ Custom strategy adapters should:
 
 1. Inherit from :class:`~finetuning_scheduler.strategy_adapters.StrategyAdapter`
 2. Implement required methods for your specific use case (see :doc:`/api/finetuning_scheduler.strategy_adapters`)
-3. Follow the adapter lifecycle hooks (``:meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.connect``,
-   ``:meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.on_before_init_fts``, etc.)
+3. Follow the adapter lifecycle hooks (:meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.connect`,
+   :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.on_before_init_fts`, etc.)
 
 Override Points
 ===============
 
 Strategy adapters can customize FTS behavior at multiple levels of abstraction accommodating a variety of use cases:
 
-**Parameter Naming**
-  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.get_named_params_for_schedule_validation`
-  to provide custom parameter names while using default validation logic.
+**Schedule Validation**
+  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.validate_ft_sched`, calling ``super()`` first,
+  to add checks to the default validation.
 
-**Full Validation**
-  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.validate_ft_sched`
-  to completely customize schedule validation.
-
-**Schedule Generation**
-  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.gen_ft_schedule`
-  to customize how default schedules are generated.
+**Optimizer Parameter Translation**
+  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.fts_optim_transform`, calling ``super()``
+  first, when a sharding strategy's optimizer holds other tensors than the named parameters.
 
 **Checkpoint Handling**
-  Override ``:meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.before_restore_model()``,
+  Override :meth:`~finetuning_scheduler.strategy_adapters.StrategyAdapter.before_restore_model`,
   ``lightning_module_state_dict()``, and ``load_model_state_dict()`` for custom checkpoint translation logic.
+
+.. deprecated:: 2.15
+   Overriding ``get_named_params_for_schedule_validation``, ``logical_param_translation`` or ``gen_ft_schedule`` to name
+   parameters. Attach a :ref:`tunable view<tunable-views>` instead.
 
 See :class:`~finetuning_scheduler.strategy_adapters.StrategyAdapter` for the complete API.
 
@@ -163,7 +173,7 @@ initialization. However, adapters should:
 Naming Conventions
 ==================
 
-- Use descriptive, lowercase entry point names (e.g., ``transformerbridge``, ``custom_fsdp``)
+- Use descriptive, lowercase entry point names (e.g., ``phase_limit``, ``custom_fsdp``)
 - Avoid generic names that might conflict with other packages
 - Consider prefixing with your package name for uniqueness (e.g., ``mypackage_adapter``)
 
@@ -191,12 +201,12 @@ This allows multiple strategy flags to be associated with the same adapter. For 
     # Multiple strategies can use the same registered plugin adapter
     fts = FinetuningScheduler(
         custom_strategy_adapters={
-            "single_device": "transformerbridge",  # Plugin entry point name
+            "single_device": "phase_limit",  # Plugin entry point name
             # We can use the same plugin for multiple strategies, here we use a fully qualified path format as well
-            "auto": "interpretune.adapters.transformer_lens.TransformerBridgeStrategyAdapter",
+            "auto": "mypackage.adapters.PhaseLimitAdapter",
         },
         strategy_adapter_cfg={
-            "use_tl_names": True,  # Configuration passed to the adapter
+            "max_phases": 3,  # Configuration passed to the adapter
         },
     )
 
@@ -229,7 +239,7 @@ Testing
 Test your adapter with FTS by:
 
 1. Creating test fixtures that instantiate FTS with your adapter
-2. Verifying schedule validation works with your parameter naming
+2. Verifying the checks your adapter adds to schedule validation
 3. Testing checkpoint save/restore if you override those methods
 4. Ensuring your adapter works with both explicit and implicit schedules
 

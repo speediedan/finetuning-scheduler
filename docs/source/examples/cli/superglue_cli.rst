@@ -16,10 +16,10 @@ Example: Scheduled Fine-Tuning For SuperGLUE
 ********************************************
 A demonstration of the scheduled fine-tuning callback
 :class:`~finetuning_scheduler.fts.FinetuningScheduler` using the
-`RTE <https://huggingface.co/datasets/viewer/?dataset=super_glue&config=rte>`_ and
+`RTE <https://huggingface.co/datasets/aps/super_glue>`_ and
 `BoolQ <https://github.com/google-research-datasets/boolean-questions>`_ tasks of the
 `SuperGLUE <https://paperswithcode.com/dataset/superglue>`_ benchmark and the
-:py:class:`~lightning.pytorch.cli.LightningCLI` is available under ``./fts_examples``.
+:py:class:`~lightning.pytorch.cli.LightningCLI` is available under ``src/fts_examples`` in the repository.
 
 Since this CLI-based example requires a few additional packages (e.g. ``transformers``, ``sentencepiece``), you
 should install them using the ``[examples]`` extra:
@@ -43,6 +43,9 @@ configuration used in the building of this tutorial is available in the logs and
 interested.
 
 .. code-block:: bash
+
+    # from a checkout of the repository
+    cd src/fts_examples
 
     # Generate a baseline without scheduled fine-tuning enabled:
     python fts_superglue.py fit --config config/nofts_baseline.yaml

@@ -17,7 +17,7 @@ script and imports neither Lightning nor jsonargparse.
 
 .. code-block:: bash
 
-    cd ./fts_examples/model_parallel
+    cd src/fts_examples/model_parallel
 
     # FSDP2 over two data-parallel ranks
     torchrun --nproc_per_node=2 torch_mp_example.py --config config/torch_fsdp_plan.yaml

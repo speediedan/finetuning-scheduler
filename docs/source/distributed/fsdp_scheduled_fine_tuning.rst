@@ -50,7 +50,7 @@ The demo schedule configurations are composed with the basic FTS example's share
 
 .. code-block:: bash
 
-    cd ./fts_examples
+    cd src/fts_examples
 
     # there is an open issue regarding superfluous profiler messages (still as of 2023.04.15)
     # setting the environmental variable below is a workaround to keep the example output clean:
@@ -264,6 +264,8 @@ that supports FSDP multi-phase scheduled fine-tuning.
 Additional FSDP Wrapping and Debugging Guidance
 ***********************************************
 
+.. _fsdp-disjoint-flat-params:
+
 In order to support multi-phase scheduled fine-tuning with FSDP in ``use_orig_params=False`` mode, FTS's key precondition
 is that the defined schedule phases have disjoint sets of FSDP-flattened parameters (a ``FlatParameter`` is created when wrapping a set of
 modules in a FSDP instance/unit). This constraint is derived from the fact that (if in ``use_orig_params=False`` mode) the ``requires_grad`` attribute
@@ -338,4 +340,4 @@ Footnotes
 *********
 
 .. [#] Starting with PyTorch ``2.1.0``, ``FlatParameter`` s constructed in ``use_orig_params`` mode were allowed to
-  contain original params with non-uniform ``requires_grad``.
+  contain original params with non-uniform ``requires_grad``. :ref:`⏎<fsdp-disjoint-flat-params>`

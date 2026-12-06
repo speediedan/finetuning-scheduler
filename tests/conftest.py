@@ -11,6 +11,7 @@
 # limitations under the License.
 # initially based on: https://bit.ly/3GDHDcI
 import os
+import platform
 import signal
 import threading
 from functools import partial
@@ -171,6 +172,12 @@ def single_process_pg():
         torch.distributed.destroy_process_group()
         os.environ.clear()
         os.environ.update(orig_environ)
+
+def pytest_report_header(config):
+    """Name the CPU and the kernels torch chose for it, which a crash inside a kernel depends on (#258)."""
+    cpu = os.getenv("PROCESSOR_IDENTIFIER") or platform.processor() or platform.machine()
+    return f"cpu: {cpu}, torch cpu capability: {torch.backends.cpu.get_cpu_capability()}"
+
 
 def pytest_terminal_summary(terminalreporter):
     """Say so when CUDA tests were skipped only because ``PL_RUN_CUDA_TESTS=1`` was not set on a host with GPUs."""

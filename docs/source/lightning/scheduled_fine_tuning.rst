@@ -168,6 +168,8 @@ configurations.
         ``ddp_notebook``
       * :py:class:`~lightning.pytorch.strategies.fsdp.FSDPStrategy`:
         ``fsdp``, ``fsdp_cpu_offload``
+      * :py:class:`~lightning.pytorch.strategies.model_parallel.ModelParallelStrategy` (FSDP2 and tensor parallelism, see
+        :ref:`model-parallel-fine-tuning-examples`)
 
 .. _supported_lr_schedulers:
 

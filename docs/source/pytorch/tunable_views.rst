@@ -138,9 +138,9 @@ each adapter library whose modules the model carries (PEFT's LoRA, a spliced SAE
 Neither needs code, so an architecture or an adapter library is covered once its maps are published. For an
 architecture venngram has no map for, the ``tunable-view-generator`` agent skill (in the repository's
 ``.agents/skills/``) drafts one from the model's module tree and verifies it, without downloading weights, and can
-then register it: in the running process, or by publishing it for a registry to index. venngram's README describes the
+then register it: in the running process, or by publishing it for a registry to index. venngram's documentation describes the
 maps, where they are looked up, offline use, and writing one
-(`Maps: base and overlay <https://github.com/speediedan/venngram#maps-base-and-overlay>`_). A view of your own, for a
+(`Maps: base and overlay <https://venngram.readthedocs.io/en/latest/models.html#maps-base-and-overlay>`_). A view of your own, for a
 vocabulary or behavior no map gives, is covered in :ref:`tunable-views-writing`.
 
 .. _tunable-views-roles:
@@ -246,13 +246,13 @@ A schedule names its sets in a top-level ``addresses`` key: an inline book (a ma
     1:
       params: ["@rest"]
 
-The grammar and address books are `venngram <https://github.com/speediedan/venngram#addresses>`__'s, and venngram ships
+The grammar and address books are `venngram <https://venngram.readthedocs.io/en/latest/addresses.html>`__'s, and venngram ships
 an agent skill for them, ``venngram-addressing``. Books can also be published and named by reference, and a schedule can be exported as a book: see
 :ref:`tunable-views-advanced`.
 
 A book's sets say *what* to address. A book may also carry **treatments**, under a ``treatments`` key beside its
 ``sets``: named recipes that say what is *done* to those sets for one model, such as zeroing the gradients of a few
-neurons or keeping updates out of a direction. A set and what is done to it then travel together in one document, which
+neurons or removing a direction from them. A set and what is done to it then travel together in one document, which
 a steering tool and a schedule can share. Fine-Tuning Scheduler applies a treatment's ops on parameter gradients when a
 phase names it in ``grad_transforms`` (see :ref:`tunable-views-gradient-transforms`).
 

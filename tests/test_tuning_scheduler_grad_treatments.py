@@ -291,6 +291,36 @@ def test_units_beyond_the_unit_axis_are_named(gpt2):
                          addresses=load_address_sets(book))
 
 
+@pytest.mark.parametrize("units, match", [
+    # without `leaf: weight` the set also selects the bias, which lies along the layer's output side
+    ({"component": "mlp.out", "layers": [1], "units": [2], "of": "grad"},
+     r"acts on units of `transformer.h.1.mlp.c_proj.bias`, which has no unit axis: "),
+    ({"component": "mlp.out", "layers": [1], "leaf": "weight", "units": "0:4", "of": "grad"},
+     r"treatment `quiet` op 0 \(`scale`\): set `neurons` names a slice of units at layer 1"),
+], ids=["a_tensor_without_a_unit_axis", "a_slice_of_units"])
+def test_units_a_treatment_cannot_dose_are_refused(gpt2, units, match):
+    book = {"sets": {"mlp": NEURONS["sets"]["mlp"], "neurons": units},
+            "treatments": {"quiet": {"model": MODEL, "gradients": [
+                {"op": "scale", "target": {"set": "neurons"}, "value": {"dose": 0.5}}]}}}
+    with pytest.raises(FTSConfigurationError, match=match):
+        compile_schedule({0: {"params": ["@mlp"], "grad_transforms": "quiet"}}, gpt2, addresses=load_address_sets(book))
+
+
+def test_a_span_on_a_tensor_the_map_does_not_place_runs_along_its_first_axis(gpt2):
+    """A classifier the component map does not name has no recorded ``out`` side: a ``torch.nn.Linear`` weight's is
+    its first axis."""
+    gpt2.root.score = torch.nn.Linear(8, 2)
+    book = {"sets": {"score": {"module": "score"}, "weight": {"module": "score", "leaf": "weight", "of": "grad"}},
+            "treatments": {"quiet": {"model": MODEL,
+                                     "operands": {"label": {"values": [1.0, 0.0], "shape": [2], "basis": "out"}},
+                                     "gradients": [{"op": "reject", "target": {"set": "weight"}, "operand": "label"}]}}}
+    (cp,) = compile_schedule({0: {"params": ["@score"], "grad_transforms": "quiet"}}, gpt2,
+                             addresses=load_address_sets(book)).phases
+    ((reject, units),) = cp.transforms["score.weight"]
+    grad = reject("score.weight", torch.ones(2, 8), units)
+    assert torch.equal(grad, torch.tensor([[0.0], [1.0]]).expand(2, 8))
+
+
 # export through the unit axis
 
 FC = "transformer.h.1.mlp.c_fc.weight"  # [hidden, intermediate]: its units (neurons) run along dimension 1
