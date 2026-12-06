@@ -25,7 +25,7 @@ from functools import partial
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.distributed.tensor import DTensor
+from torch.distributed.tensor import distribute_tensor, DTensor, Replicate, Shard
 
 from finetuning_scheduler import TorchInterface, TuningScheduler
 from finetuning_scheduler.core.checkpoint import BestCheckpoint
@@ -143,13 +143,14 @@ def _full(t: torch.Tensor) -> torch.Tensor:
     return t.full_tensor() if isinstance(t, DTensor) else t
 
 
-def _run(holder: Holder, routed: tuple, device: torch.device) -> dict[str, torch.Tensor]:
+def _run(holder: Holder, routed: tuple, device: torch.device, place=lambda t: t) -> dict[str, torch.Tensor]:
     hidden, index, weights, probe = (t.to(device) for t in routed)
-    x, w = hidden.clone().requires_grad_(True), weights.clone().requires_grad_(True)
+    x, w = place(hidden.clone()).requires_grad_(True), place(weights.clone()).requires_grad_(True)
     out = holder(x, index, w)
     (out * probe).sum().backward()
     grads = {f"{n}.grad": _full(p.grad).detach().cpu() for n, p in holder.experts.named_parameters()}
-    return {"output": out.detach().cpu(), "hidden_grad": x.grad.cpu(), "weights_grad": w.grad.cpu(), **grads}
+    return {"output": out.detach().cpu(), "hidden_grad": _full(x.grad).cpu(), "weights_grad": _full(w.grad).cpu(),
+            **grads}
 
 
 def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -187,6 +188,20 @@ def layouts(ctx, swap_layout: bool = False, style: str = "expert_tp", biases: bo
                 "rel": {n: _rel(v, ref[n]) for n, v in split.items()}, "exact": exact, "placements": placements}
     finally:
         ExpertTensorParallel.check = check  # type: ignore[method-assign]
+    return record
+
+
+def dtensor_inputs(ctx, style: str) -> dict:
+    """Hidden states and routing weights that arrive as ``DTensor``\\ s, replicated or split by token (as a style
+    that keeps its output distributed passes them on): the module's output, every input's whole gradient and the
+    weights' gradients, each as its distance from the whole module's on plain inputs."""
+    record = {}
+    for name, placement in {"replicated": Replicate(), "split": Shard(0)}.items():
+        placed, whole = Holder(ToyExperts()).to(ctx.device), Holder(ToyExperts()).to(ctx.device)
+        parallelize_model(placed, ctx.mesh(), _plan(style))
+        split = _run(placed, _routed(), ctx.device, place=lambda t: distribute_tensor(t, ctx.mesh(), [placement]))
+        ref = _run(whole, _routed(), ctx.device)
+        record[name] = {n: _rel(v, ref[n]) for n, v in split.items()}
     return record
 
 
@@ -244,6 +259,7 @@ def refusals(ctx) -> dict:
         "no_gate": _refused(ctx, holder(has_gate=False), PLAN),
         "indivisible": _refused(ctx, holder(intermediate=INTERMEDIATE + 1), PLAN),
         "inputs": _refused(ctx, holder(NoWeightsExperts), PLAN),
+        "misdeclared": _refused(ctx, holder(is_transposed=True), PLAN),
         "option": _refused(ctx, holder(), {r"experts$": {"style": "expert_tp", "use_local_output": False}}),
     }
     mixed = holder(has_bias=True)

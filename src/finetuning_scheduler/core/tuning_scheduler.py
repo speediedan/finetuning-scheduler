@@ -40,7 +40,6 @@ from torch import nn, Tensor
 from torch.optim import Optimizer
 from torch.utils.hooks import RemovableHandle
 from venngram import AddressBook
-from venngram.errors import VenngramError
 
 from finetuning_scheduler.core import optim as core_optim
 from finetuning_scheduler.core import phase as core_phase
@@ -1902,10 +1901,8 @@ class TuningScheduler:
         """Compile the schedule with each phase naming its exported treatment (beside the schedule's own books) and
         refuse the export when a tensor's transforms differ from the schedule's."""
         assert self._compiled is not None
-        try:
-            exported = AddressBook.from_mapping(book, source="the exported book", inline=True)
-        except VenngramError as err:
-            raise FTSConfigurationError(f"The exported book does not load: {err}") from err
+        # `schedule_book` refused a book that does not load
+        exported = AddressBook.from_mapping(book, source="the exported book", inline=True)
         sets = self._address_sets
         clash = sorted(set(sets) & set(exported.sets()))
         if clash:

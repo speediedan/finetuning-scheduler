@@ -136,13 +136,6 @@ class GradientMasks:
         self._step_hooks = [optimizer.register_step_pre_hook(self._save),
                             optimizer.register_step_post_hook(self._restore)]
 
-    def remove(self) -> None:
-        """Remove every hook: the masks and transforms no longer apply."""
-        self.sync({})
-        for handle in self._step_hooks:
-            handle.remove()
-        self._step_hooks = []
-
     def _save(self, optimizer: Optimizer, args: Any, kwargs: Any) -> None:
         with torch.no_grad():
             self._saved = [(m, _rows(m.param.detach()).index_select(0, m.masked.to(m.param.device)))

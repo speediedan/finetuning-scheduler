@@ -136,7 +136,13 @@ def test_the_digest_sees_masks_only_when_present():
     ({0: {"params": [MID_ROWS], "max_transition_epoch": 1}, 1: {"params": [MID_ROWS], "refreeze": ["1.weight"]}},
      r"Phase 1 both thaws and refreezes these tensors: \['1.weight'\]"),
     ({0: {"params": ["module:1 & units:[0]"]}}, "masked as gradients with `of: grad`"),
-], ids=["refreeze_of_grad", "thaw_and_refreeze", "reselect_and_refreeze", "units_without_of_grad"])
+    # the middle layer's tensors have four rows
+    ({0: {"params": ["module:1 & units:[4] & of:grad"]}},
+     r"The address 'module:1 & units:\[4\] & of:grad' in phase 0 does not resolve: `1.weight`"),
+    ({0: {"params": ["1.weight"], "max_transition_epoch": 1}, 1: {"params": ["2.weight"], "refreeze": ["@nope"]}},
+     "The address '@nope' in phase 1 does not resolve: no set is named `@nope`"),
+], ids=["refreeze_of_grad", "thaw_and_refreeze", "reselect_and_refreeze", "units_without_of_grad",
+        "row_beyond_the_tensor", "refreeze_of_an_unknown_set"])
 def test_refused_gradient_addresses(schedule, match):
     with pytest.raises(FTSConfigurationError, match=match):
         _compiled(schedule)
@@ -213,6 +219,22 @@ def test_masked_gradients_are_zero_before_clipping_under_accumulation():
     kept = torch.cat([p.grad[[0, 2]].flatten() for p in fts.model[1].parameters()]).norm()
     # the clipped norm is the kept rows' alone
     assert torch.allclose(torch.nn.utils.clip_grad_norm_(fts.model.parameters(), max_norm=1e-3), kept)
+
+
+def test_a_gradient_an_earlier_hook_took_is_left_alone():
+    """A hook of the user's own that frees a gradient as it accumulates (to step it elsewhere, for example) runs
+    first when registered first: the mask then has nothing to zero, and the other tensors are masked as usual."""
+    model, taken = _model(), []
+
+    def take(param):
+        taken.append(param.grad)
+        param.grad = None
+
+    model[1].weight.register_post_accumulate_grad_hook(take)
+    fts = _fts(model=model)
+    _backward(fts, 0)
+    assert len(taken) == 1 and model[1].weight.grad is None
+    assert torch.equal(model[1].bias.grad[[1, 3]], torch.zeros(2)) and model[1].bias.grad[[0, 2]].all()
 
 
 def test_an_unmasked_tensor_trains_every_row_after_its_hook_is_removed():

@@ -105,6 +105,8 @@ def test_externally_driven_refusals():
             resume_method()
     with pytest.raises(FTSConfigurationError, match="Gates are not supported"):
         fts.add_gate(lambda e: True)
+    with pytest.raises(FTSConfigurationError, match="Restore choosers are not supported on an externally driven"):
+        fts.add_restore_chooser("best", lambda e: "best")
     for depth in (-1, 2):
         with pytest.raises(FTSConfigurationError, match=f"Cannot resume at phase {depth}"):
             fts.resume_at(depth)
