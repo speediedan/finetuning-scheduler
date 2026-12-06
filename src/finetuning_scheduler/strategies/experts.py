@@ -184,9 +184,11 @@ class ExpertTensorParallel(ParallelStyle):
         @functools.wraps(original)
         def forward(*args: Any, **kwargs: Any) -> Any:
             bound = signature.bind(*args, **kwargs)
-            for n in _EXPERT_INPUTS:
-                if n in bound.arguments:
-                    bound.arguments[n] = whole(bound.arguments[n])
+            for n, x in bound.arguments.items():
+                if n in _EXPERT_INPUTS:
+                    bound.arguments[n] = whole(x)
+                elif isinstance(x, DTensor):  # the expert indices, which have no gradient
+                    bound.arguments[n] = x.full_tensor()
             params: dict[str, Any] = module._parameters
             split = {n: params[n] for n in ("gate_up_proj", "down_proj")}
             # local tensors stand in for the parameters for the call; `to_local` passes their gradients back

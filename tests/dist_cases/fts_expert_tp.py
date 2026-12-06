@@ -146,7 +146,7 @@ def _full(t: torch.Tensor) -> torch.Tensor:
 def _run(holder: Holder, routed: tuple, device: torch.device, place=lambda t: t) -> dict[str, torch.Tensor]:
     hidden, index, weights, probe = (t.to(device) for t in routed)
     x, w = place(hidden.clone()).requires_grad_(True), place(weights.clone()).requires_grad_(True)
-    out = holder(x, index, w)
+    out = holder(x, place(index), w)
     (out * probe).sum().backward()
     grads = {f"{n}.grad": _full(p.grad).detach().cpu() for n, p in holder.experts.named_parameters()}
     return {"output": out.detach().cpu(), "hidden_grad": _full(x.grad).cpu(), "weights_grad": _full(w.grad).cpu(),
@@ -192,9 +192,9 @@ def layouts(ctx, swap_layout: bool = False, style: str = "expert_tp", biases: bo
 
 
 def dtensor_inputs(ctx, style: str) -> dict:
-    """Hidden states and routing weights that arrive as ``DTensor``\\ s, replicated or split by token (as a style
-    that keeps its output distributed passes them on): the module's output, every input's whole gradient and the
-    weights' gradients, each as its distance from the whole module's on plain inputs."""
+    """Hidden states, expert indices and routing weights that arrive as ``DTensor``\\ s, replicated or split by
+    token (as a style that keeps its output distributed passes them on): the module's output, every input's whole
+    gradient and the weights' gradients, each as its distance from the whole module's on plain inputs."""
     record = {}
     for name, placement in {"replicated": Replicate(), "split": Shard(0)}.items():
         placed, whole = Holder(ToyExperts()).to(ctx.device), Holder(ToyExperts()).to(ctx.device)
