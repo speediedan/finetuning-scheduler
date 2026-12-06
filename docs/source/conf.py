@@ -347,6 +347,7 @@ todo_include_todos = True
 
 
 def setup(app):
+    app.setup_extension("llms_txt")  # the usage guide for coding agents (docs/source/_ext/llms_txt.py)
     app.add_css_file("main.css")
     app.add_css_file("fts_cust_roles.css")
 

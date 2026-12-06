@@ -201,7 +201,7 @@ Transforming Gradients
 **********************
 A phase's ``grad_transforms`` (the PyTorch API only) maps entries, written as ``params`` entries are, to transforms of
 each step's accumulated gradient of the tensors they select: scale a component's gradient without splitting parameter
-groups, keep its update out of a protected direction, bound it, or apply a function of your own.
+groups, remove a protected direction from it, bound it, or apply a function of your own.
 
 .. code-block:: python
 
@@ -222,6 +222,10 @@ the indices along its first axis that the entry's gradient unit set keeps (``Non
 :class:`~finetuning_scheduler.core.grad_transforms.Project` and :class:`~finetuning_scheduler.core.grad_transforms.Reject`)
 act on those rows when given. An entry selects tensors
 only to transform them: it neither thaws nor masks them, and a tensor it selects must be trainable in the phase.
+
+A transform changes the gradient, not the optimizer's step. Under SGD without weight decay, a gradient with a direction
+removed (``Reject``) never moves the weights along it. Adam and AdamW rescale each element of the gradient, so their steps
+can still move the weights along that direction, as weight decay can under any optimizer.
 
 .. _tunable-views-treatments:
 

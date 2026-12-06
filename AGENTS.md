@@ -3,7 +3,14 @@
 Guidance for coding agents (Claude Code and others) working in this repository.
 `CLAUDE.md` is a one-line redirect to this file, so this is the single canonical copy.
 
-Fine-Tuning Scheduler (FTS) is a PyTorch Lightning callback for multi-phase, scheduled fine-tuning.
+**Only using the library?** This file is for working on the repository. Read
+[llms.txt](https://finetuning-scheduler.readthedocs.io/en/latest/llms.txt) (source: `docs/source/llms.txt`) instead.
+
+Fine-Tuning Scheduler (FTS) runs multi-phase training schedules for PyTorch models through two interfaces that share one
+scheduling core (`src/finetuning_scheduler/core/`) and one schedule format:
+
+- the Lightning callback, `FinetuningScheduler` (`src/finetuning_scheduler/lightning/`, stable);
+- the PyTorch API, `TuningScheduler` (`core/tuning_scheduler.py`, experimental), for a training loop of the user's own.
 
 ## Environment
 
@@ -207,6 +214,10 @@ The skill is vendored from a shared master and is not editable here; corrections
 
 ## Architecture gotchas
 
+**The core never imports Lightning.** `import finetuning_scheduler` and everything under `core/` must work without it: the
+Lightning names in the package's `__init__.py` load on first access, and the `core-no-lightning` CI job runs the core
+with only the base dependencies installed.
+
 **Dual Lightning package support.** The default build targets the unified `lightning` package
 (`lightning.pytorch`); `PACKAGE_NAME=pytorch` targets standalone `pytorch_lightning`. `setup.py` rewrites
 import statements in `src/`, `tests/`, and `requirements/` **in place** via `use_standalone_pl()` /
@@ -249,6 +260,15 @@ The docs use stock pydata-sphinx-theme, pinned in `requirements/docs.txt`, with 
 toctree in the sidebar, since every page is a child of `index`). The theme drops any toctree entry whose link contains
 `#`, so a toctree entry cannot point at an anchor.
 
+### The usage guide for agents
+
+`docs/source/llms.txt` tells an agent how to use the library. It leads with interpretability research and experiments as
+stages, the main use, and keeps accumulating phases and the Lightning callback as the supported secondary one. The rules a
+schedule must follow and an index of the pages come after. It is written by hand and published by `docs/source/_ext/llms_txt.py`, which points its `{docs}` links at
+the version being built and fails the build on a link to a page or anchor that does not exist. Read the Docs serves it at each
+version's root, and at the site's root from the default version. **Update it with any change to the schedule format, to
+either interface's basic usage, or to the docs' page layout**, and run its code after editing it.
+
 ### Tutorial notebooks
 
 Edit the authoring copies in `src/fts_examples/notebooks/dev/`. The `nbpress-publish` pre-commit hook copies them to
@@ -284,10 +304,10 @@ that read only that path. Keep the two copies identical.
 
 - **Vendored skills** (listed in each tree's `.shared-skills.sha256`) come from https://github.com/speediedan/skills and
   are not edited here: the pre-commit check refuses a local edit.
-- **Repo-local skills** are edited here, in both copies. `tunable-view-generator` is one: it finds, verifies or drafts
-  the venngram component map that gives a model its view (`MappedView`), and `src/fts_examples/test_examples.py`
-  verifies its reference map and checks that verification still refuses a mislabeled one, so a change that breaks the
-  skill fails the suite.
+- **Repo-local skills** are edited here, in both copies. `tunable-view-generator` is one: it builds and checks the view a
+  schedule needs, from the model's venngram component map. Its reference map and scripts are run by
+  `src/fts_examples/test_examples.py`, so a change that breaks the skill fails the suite. Finding, drafting or verifying
+  the map itself is the `venngram-component-map` skill's job.
 
 **When asked to write a tunable view, or to schedule a model by role, layer or component, load the
 `tunable-view-generator` skill first.** It starts by asking whether a view is needed at all: names and regexes remain
