@@ -51,6 +51,9 @@ Fine-Tuning Scheduler.
    # Install uv if you haven't already (one-time setup)
    curl -LsSf https://astral.sh/uv/install.sh | sh
 
+   # Create and activate a virtual environment (skip this if one is already active)
+   uv venv && source .venv/bin/activate
+
    # Install Fine-Tuning Scheduler
    uv pip install finetuning-scheduler
 

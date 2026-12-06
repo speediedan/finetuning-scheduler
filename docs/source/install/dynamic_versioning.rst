@@ -70,10 +70,11 @@ environment variable. This is handled automatically by the build scripts and CI 
     # and optionally installs a PyTorch prerelease (if configured in `requirements/ci/torch-pre.txt`)
     ./scripts/build_fts_env.sh --repo-home=${PWD} --target-env-name=fts_latest
 
-# To configure PyTorch prerelease used by the build scripts, edit `requirements/ci/torch-pre.txt`:
-#   Line 1: torch version (e.g., 2.15.0 for test/RC or 2.16.0.dev20261007 for nightly)
-#   Line 2: CUDA target (e.g., cu132) — CI uses cpu
-#   Line 3: channel type: "test" or "nightly"
+To configure the PyTorch prerelease the build scripts use, edit ``requirements/ci/torch-pre.txt``:
+
+- line 1: the torch version (for example ``2.15.0`` for test/RC or ``2.16.0.dev20261007`` for nightly);
+- line 2: the CUDA target (for example ``cu132``; CI uses ``cpu``);
+- line 3: the channel, ``test`` or ``nightly``.
 
 **Manual installation with Lightning commit pin:**
 

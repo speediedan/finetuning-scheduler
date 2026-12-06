@@ -11,7 +11,7 @@ Advanced Tunable Views
 Most schedules need only :ref:`tunable-views`: ``venngram.view(model)`` gives a model its view, and roles, selectors
 and addresses say what each phase tunes. This page covers more advanced or extended usage patterns: writing and testing
 a view of your own, promotion, sharing address books through venngram, and third-party strategy adapters that name
-parameters themselves. venngram's `README <https://github.com/speediedan/venngram>`_ is the reference for the grammar, address
+parameters themselves. venngram's `documentation <https://venngram.readthedocs.io/en/latest/>`_ is the reference for the grammar, address
 books and stores; this page says only how Fine-Tuning Scheduler uses them.
 
 .. _tunable-views-writing:
@@ -227,8 +227,8 @@ only to transform them: it neither thaws nor masks them, and a tensor it selects
 
 **Treatments.** ``grad_transforms`` may instead name a treatment of the schedule's address books. In venngram, a book's
 sets select what to address, and its ``treatments`` say what is done to them for one model. Each treatment
-(``venngram.treatment.Treatment``; see `Large unit sets and treatments
-<https://github.com/speediedan/venngram#large-unit-sets-and-treatments>`_ in venngram's README) is stored in the book
+(``venngram.treatment.Treatment``; see `Treatments <https://venngram.readthedocs.io/en/latest/treatments.html>`_ in venngram's
+documentation) is stored in the book
 under a name of its author's choosing. A treatment can hold several sections: ``stages`` act on activations,
 ``weights`` edit parameters, and ``gradients`` act on each step's parameter gradients. Fine-Tuning Scheduler applies
 the ``gradients`` section, and a phase names the treatment by its key. Because the ops are data rather than callables, a
@@ -277,7 +277,7 @@ follows venngram's meaning: a target set with ``units`` acts along each tensor's
 side, for one), and a span's directions run along a weight's ``out`` side, both as the view's component map records
 them (``venngram.view(model)``; a span uses the first axis without one). A treatment with ``stages`` or ``weights``,
 another op, or a value taken ``from`` evidence or through a value transform is refused, as Fine-Tuning Scheduler's
-support record declares (its ``steering`` section lists the ``gradient_ops`` it applies).
+support record declares (its ``treatments`` section lists the ``gradient_ops`` it applies).
 
 The rules:
 
@@ -304,13 +304,13 @@ as an address book with a treatment per phase (see :ref:`a schedule as a book<tu
 Address Books Through venngram
 ******************************
 venngram defines how address books are published, referenced and checked (`Address books
-<https://github.com/speediedan/venngram#address-books>`_ in its README). Fine-Tuning Scheduler adds three things.
+<https://venngram.readthedocs.io/en/latest/address-books.html>`_ in its documentation). Fine-Tuning Scheduler adds three things.
 
 .. _tunable-views-books-by-reference:
 
 **Books by reference.** A schedule can name a published book by its document reference
 (``<store>:<ref>[@<revision>]:<path>[#<sha256>]``, see `Sharing documents
-<https://github.com/speediedan/venngram#sharing-documents-manifests-and-stores>`_) anywhere it names a book:
+<https://venngram.readthedocs.io/en/latest/sharing.html#manifests-and-stores>`_) anywhere it names a book:
 
 .. code-block:: yaml
 
@@ -324,9 +324,9 @@ since is refused, naming the saved references so the schedule can cite them to r
 
 **What a book may ask.** Fine-Tuning Scheduler declares what it tunes as a venngram support record
 (``finetuning_scheduler/core/support_record.yaml``, read by :func:`~finetuning_scheduler.core.compile.support_record`;
-see `Support records <https://github.com/speediedan/venngram#support-records>`_). A set a schedule uses that asks for
+see `Support records <https://venngram.readthedocs.io/en/latest/consumers.html#support-records>`_). A set a schedule uses that asks for
 more (an activation site, or units of a tensor) is refused at compile time; a set of the same book the schedule does not
-use is not judged, so one book can serve a steering tool and a schedule. The record's ``steering`` section declares
+use is not judged, so one book can serve a steering tool and a schedule. The record's ``treatments`` section declares
 the ops on parameter gradients it applies from a treatment a phase names (``gradient_ops``), and a treatment that asks
 for more is refused the same way. A book can be checked against the record without Fine-Tuning Scheduler installed:
 
@@ -338,7 +338,7 @@ for more is refused the same way. A book can be checked against the record witho
 
 **Pinned books.** A book that names latent models records the base model and the dictionaries it was written against in
 its ``requires`` (``base_model`` and ``latent_models``, see `Address books
-<https://github.com/speediedan/venngram#address-books>`_). The same names select the same tensors on other models, but
+<https://venngram.readthedocs.io/en/latest/address-books.html>`_). The same names select the same tensors on other models, but
 they no longer mean the same thing there, so such a book applies only where its pins are checked. Fine-Tuning Scheduler
 does not know where a model's dictionaries came from; the view's owner does, so a view that defines ``check_book(book)``
 is asked to check each pinned book of the schedule (those whose imports pin included) when the schedule compiles, under
@@ -406,7 +406,7 @@ defines, names a layer outside the model, needs architecture knowledge the view 
 vocabulary-backed structure provider, such as :class:`~venngram.maps.view.MappedView`'s), addresses an activation site
 (``point:``), or addresses units of a tensor's value (``units:`` outside an ``of: grad`` address; units are trained in
 place through a :ref:`gradient mask<tunable-views-gradient-masks>`, or tuned through a unit adapter of their own).
-venngram's ``venngram-addressing`` agent skill (`Agent skill <https://github.com/speediedan/venngram#agent-skill>`_)
+venngram's ``venngram-addressing`` agent skill (`SKILL.md <https://github.com/speediedan/venngram/blob/main/.agents/skills/venngram-addressing/SKILL.md>`_)
 explains how to read each one.
 
 .. _tunable-views-renaming-adapters:

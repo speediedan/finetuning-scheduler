@@ -63,7 +63,7 @@ step, and each leaves existing schedules alone.
   families.
 - **A neutral protocol package.** The tunable view protocol and the address grammar live in
   `venngram <https://github.com/speediedan/venngram>`_, which knows no training loop and no interpretability package.
-  Fine-Tuning Scheduler is one consumer. `interpretune <https://github.com/speediedan/interpretune>`_ is another: it
+  Fine-Tuning Scheduler is one consumer. `interpretune <https://github.com/interpretune/interpretune>`_ is another: it
   supplies the views and site resolvers that make one address mean the same thing across interpretability backends, so
   Fine-Tuning Scheduler can tune and interpretune can steer and analyse the same named slices of a model.
 - **Phases as stages.** A phase no longer has to thaw more than the one before it. It can

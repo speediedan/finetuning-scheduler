@@ -31,12 +31,13 @@ from tests.helpers.venngram_registry import FIXTURE_MAPS
 transformers = pytest.importorskip("transformers")
 
 
-def _view(model, map_file):
+def _view(model, map_file, **kwargs):
     """``model``'s view through a fixture component map, read directly (the oldest pyarrow cannot read the
     registry's index)."""
     from venngram.maps import from_document
 
-    return venngram.view(model, from_document(yaml.safe_load((FIXTURE_MAPS / map_file).read_text(encoding="utf-8"))))
+    cmap = from_document(yaml.safe_load((FIXTURE_MAPS / map_file).read_text(encoding="utf-8")))
+    return venngram.view(model, cmap, **kwargs)
 
 
 def _gpt2(n_layer=3):
@@ -124,6 +125,32 @@ def test_a_tensor_the_structure_does_not_place_keeps_the_names(caplog):
     assert "addresses" not in schedule
     assert schedule == view_default_schedule(view, addresses=False)
     assert "lists tensor names rather than addresses" in caplog.text and "score." in caplog.text
+
+
+def test_a_never_thawed_tensor_in_a_block_keeps_the_names(caplog):
+    """``layers:-1`` selects the whole block, a tensor whose role is never thawed included, so a book of whole
+    blocks does not compile and the schedule lists names, which leave that tensor out."""
+    fitted = "transformer.h.2.mlp.c_fc.bias"
+    view = _view(_gpt2(), "gpt2.yaml", roles={fitted: "fitted"})
+    with caplog.at_level(logging.INFO):
+        schedule = view_default_schedule(view)
+    assert schedule == view_default_schedule(view, addresses=False) and "addresses" not in schedule
+    assert "the address book of its structure does not compile" in caplog.text and fitted in caplog.text
+    thawed = set().union(*_thawed(schedule, view))
+    assert thawed == {n for n, _ in view.root.named_parameters()} - {fitted}
+
+
+def test_a_default_that_leaves_a_tensor_out_keeps_the_names(caplog):
+    """A view whose own default order leaves a trainable tensor out: a book of whole blocks would thaw it too."""
+    left_out = "transformer.h.2.mlp.c_fc.bias"
+    view = _view(_gpt2(), "gpt2.yaml")
+    groups = view.depth_groups()
+    view.depth_groups = lambda: [[n for n in g if n != left_out] for g in groups]
+    with caplog.at_level(logging.INFO):
+        schedule = view_default_schedule(view)
+    assert schedule == view_default_schedule(view, addresses=False) and "addresses" not in schedule
+    assert f"would thaw other tensors than the view's default, such as '{left_out}' (1 tensors differ)" in caplog.text
+    assert left_out not in set().union(*_thawed(schedule, view))
 
 
 def test_a_view_without_structure_keeps_the_names():

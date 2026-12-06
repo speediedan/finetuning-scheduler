@@ -23,6 +23,7 @@ from torch import nn
 from finetuning_scheduler import CanonicalView, TunableSupport
 from finetuning_scheduler.core.compile import compile_schedule, view_default_schedule
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
+from finetuning_scheduler.core.grad_transforms import Scale
 from finetuning_scheduler.core.schedule import build_default_schedule, resolve_phase_params, shared_params_ref
 from finetuning_scheduler.core.views import Unresolvable
 
@@ -124,6 +125,9 @@ def test_unresolvable_and_unmatched_entries_refuse():
     with pytest.raises(Unresolvable, match=r"\['block7'\]. \(phase 1's `refreeze`\)"):
         compile_schedule({0: {"params": ["head"], "max_transition_epoch": 1},
                           1: {"params": ["block2"], "refreeze": ["block7"]}}, ListsMoreThanItMaps(net))
+    # and so does a `grad_transforms` entry
+    with pytest.raises(Unresolvable, match=r"\['block7'\]. \(phase 0's `grad_transforms`\)"):
+        compile_schedule({0: {"params": ["head"], "grad_transforms": {"block7": Scale(0.5)}}}, ListsMoreThanItMaps(net))
     with pytest.raises(FTSConfigurationError, match="'nothing.*' specified in phase 0"):
         compile_schedule({0: {"params": ["nothing.*"]}}, CanonicalView(net))
 

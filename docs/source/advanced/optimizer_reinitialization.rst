@@ -102,10 +102,8 @@ sanity-checked prior to training initiation.
 
 .. note::
 
-    When reinitializing optimizers, FTS does not fully simulate/evaluate all compatibility scenarios so it is the user's
-    responsibility to ensure compatibility between optimizer instantiations or to set
-    :paramref:`~finetuning_scheduler.fts.FinetuningScheduler.restore_best`  to ``False``. For example consider the
-    following training scenario:
+    A phase may reinitialize the optimizer as one of another class, and the best checkpoint restored at a later phase
+    boundary may predate that. For example:
 
     .. code-block::
 
@@ -113,9 +111,10 @@ sanity-checked prior to training initiation.
       Phase 1: Reinitialize the optimizer and continue training with an Adam optimizer
       Phase 2: Restore best checkpoint from phase 0 (w/ `restore_best` default of `True`)
 
-    Phase ``2`` would fail due to incompatibility between Adam and SGD optimizer states. This issue could be avoided by
-    either reinitializing the Adam optimizer again in phase ``2`` or setting
-    :paramref:`~finetuning_scheduler.fts.FinetuningScheduler.restore_best`` to ``False``. [#]_
+    Adam cannot load SGD's state, so phase ``2`` restores the checkpoint's model state only, and its optimizer is rebuilt
+    as the latest reinitialization (phase ``1``'s) configures it. A checkpoint whose optimizer has the class of the one in
+    use restores the optimizer's state too. To start each phase from the state the previous one ended with instead, set
+    :paramref:`~finetuning_scheduler.fts.FinetuningScheduler.restore_best` to ``False``.
 
 Both lr scheduler and optimizer reinitialization configurations are only supported for phases >= ``1``. This is because
 for fine-tuning phase ``0``, training component configurations will be the ones the user initiated the training
@@ -224,7 +223,7 @@ The two different demo schedule configurations are composed with shared defaults
 .. code-block:: bash
 
     # Demo concurrent optimizer and lr scheduler reinitializations...
-    cd ./fts_examples
+    cd src/fts_examples
 
     # with an explicitly defined fine-tuning schedule:
     python fts_superglue.py fit --config config/advanced/reinit_optim_lr/fts_explicit_reinit_optim_lr.yaml
@@ -415,11 +414,3 @@ Phase ``2`` config, like all non-zero phases, defined in our explicit schedule `
         frequency: 1
         name: Explicit_Reinit_LR_Scheduler
       init_pg_lrs: [1.0e-06, 1.0e-06, 2.0e-06, 2.0e-06]
-
-Footnotes
-*********
-
-.. [#] While FTS could theoretically cache optimizer state prior to checkpoint restoration for potentially incompatible
- optimizer reinitialization configurations, that functionality is not currently implemented because of the resource
- overhead and unnecessary complexity it would add to the default restoration path. If there is sufficient interest
- in the user community, that functionality may be added in the future. :ref:`⏎<optimizer-compat-note>`

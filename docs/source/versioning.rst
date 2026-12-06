@@ -53,60 +53,73 @@ FTS will continue to:
 Compatibility Matrix
 ====================
 
-The following table shows the compatibility between Fine-Tuning Scheduler, PyTorch, and Lightning versions:
+The following table shows the compatibility between Fine-Tuning Scheduler, PyTorch, Python, and Lightning versions (the Lightning
+range is that of the series' latest release):
 
 .. list-table::
-   :widths: 20 20 20 20
+   :widths: 18 18 22 18 24
    :header-rows: 1
 
    * - FTS Version
      - Min PyTorch
      - Max PyTorch (tested)
-     - Compatible Lightning (min)
+     - Min Python
+     - Compatible Lightning
    * - 2.15.x
      - 2.12.0
      - 2.15.0
-     - >= 2.6.0
+     - 3.11
+     - >= 2.6.0, < 2.7.0
    * - 2.14.x
      - 2.11.0
      - 2.14.1
-     - >= 2.6.0
+     - 3.10
+     - >= 2.6.0, < 2.7.0
    * - 2.13.x
      - 2.7.0
      - 2.13.0
-     - >= 2.6.0
+     - 3.10
+     - >= 2.6.0, < 2.7.0
    * - 2.10.x
      - 2.6.0
      - 2.10.0
-     - >= 2.6.0
+     - 3.10
+     - >= 2.6.0, < 2.6.1
    * - 2.9.x
      - 2.5.0
      - 2.9.0
-     - >= 2.5.0
+     - 3.9
+     - >= 2.5.0, < 2.6.1
    * - 2.5.x
      - 2.2.0
      - 2.8.0
-     - >= 2.5.0
+     - 3.9
+     - >= 2.5.0, < 2.5.4
    * - 2.4.x
      - 2.1.0
      - 2.4.0
-     - >= 2.4.0
+     - 3.9
+     - >= 2.4.0, < 2.4.1
    * - 2.3.x
      - 2.0.0
      - 2.3.0
-     - >= 2.3.0
+     - 3.8
+     - >= 2.3.0, < 2.3.4
    * - 2.2.x
      - 1.13.0
      - 2.2.0
-     - >= 2.2.0
+     - 3.8
+     - >= 2.2.0, < 2.2.5
    * - 2.1.x
      - 1.12.0
      - 2.1.0
-     - >= 2.1.0
+     - 3.8
+     - >= 2.1.0, < 2.1.5
    * - 2.0.x
      - 1.11.0
      - 2.0.0
-     - >= 2.0.0
+     - 3.8
+     - >= 2.0.0, < 2.0.10
 
 .. note::
    Rows prior to 2.9.x reflect FTS's earlier policy, under which each minor release was paired with a Lightning minor release (e.g., FTS 2.0 → Lightning 2.0). From 2.9.x onward the table reflects PyTorch alignment.
