@@ -18,7 +18,7 @@ ______________________________________________________________________
 [![codecov](https://codecov.io/gh/speediedan/finetuning-scheduler/branch/main/graph/badge.svg?flag=gpu)](https://codecov.io/gh/speediedan/finetuning-scheduler)
 [![ReadTheDocs](https://readthedocs.org/projects/finetuning-scheduler/badge/?version=latest)](https://finetuning-scheduler.readthedocs.io/en/stable/)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.6463952-007ec6.svg)](https://doi.org/10.5281/zenodo.6463952)
-[![license](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://github.com/speediedan/finetuning-scheduler/blob/master/LICENSE)
+[![license](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://github.com/speediedan/finetuning-scheduler/blob/main/LICENSE)
 
 </div>
 
@@ -175,6 +175,20 @@ trainer = L.Trainer(callbacks=[FinetuningScheduler()])
 ```
 
 Get started by following [the Fine-Tuning Scheduler introduction](https://finetuning-scheduler.readthedocs.io/en/stable/index.html) which includes a [CLI-based example](https://finetuning-scheduler.readthedocs.io/en/stable/examples/cli/superglue_cli.html) or by following the [notebook-based](https://finetuning-scheduler.readthedocs.io/en/stable/examples/notebooks/superglue/fts_superglue_lightning.html) Fine-Tuning Scheduler tutorial.
+
+### Using a coding agent?
+
+These docs are written for agents as well as people. Copy this prompt into yours to have it work from the current docs rather than from memory:
+
+```text
+I'm using Fine-Tuning Scheduler (the finetuning-scheduler package). Before you write any code with it:
+
+1. Check the installed version: python -c "import finetuning_scheduler; print(finetuning_scheduler.__version__)"
+2. Read https://finetuning-scheduler.readthedocs.io/en/stable/llms.txt: how to run an experiment as stages, when phased fine-tuning or the Lightning callback fits better, the rules a schedule must follow, and an index of the docs.
+3. Look up each class and argument in the pages it links to instead of relying on memory.
+```
+
+To work on Fine-Tuning Scheduler itself, agents start from [AGENTS.md](https://github.com/speediedan/finetuning-scheduler/blob/main/AGENTS.md).
 
 ______________________________________________________________________
 

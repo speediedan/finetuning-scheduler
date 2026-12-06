@@ -41,6 +41,14 @@ when each approach fits.
    tutorial<examples/notebooks/superglue/fts_superglue_pytorch>`) and, for those using the
    :py:class:`~lightning.pytorch.cli.LightningCLI`, a :ref:`CLI-based<scheduled-fine-tuning-superglue>` example.
 
+.. admonition:: Using a coding agent?
+   :class: tip
+
+   These docs are written for agents as well as people. Point yours to `llms.txt <llms.txt>`__: a short usage guide for this
+   version, with interpretability experiments as stages first, the rules a schedule must follow, and an index of these
+   pages. Any page here is also served as Markdown to
+   a request with the header ``Accept: text/markdown``.
+
 Setup
 *****
 `uv <https://docs.astral.sh/uv/>`_ is the preferred installation approach for
@@ -64,20 +72,26 @@ Additional installation options (from source etc.) are discussed under "Addition
 
 Motivation
 **********
-Fundamentally, Fine-Tuning Scheduler enables multi-phase, scheduled fine-tuning of foundation models. Gradual
+.. _gradual-unfreezing-origin:
+
+Originally, Fine-Tuning Scheduler was created to enable multi-phase, scheduled fine-tuning of foundation models. Gradual
 unfreezing (i.e. thawing) can help maximize foundation model knowledge retention while allowing (typically upper layers
 of) the model to optimally adapt to new tasks during transfer learning [#]_ [#]_ [#]_ .
-
-FTS orchestrates the gradual unfreezing of models via a schedule that is either implicitly generated (the
-default) or explicitly provided by the user (more computationally efficient). Fine-tuning phase transitions are driven
-by epoch limits for each phase (``max_transition_epoch``), by criteria on a monitored metric (a plateau in validation
-loss, say), or by a composition of the two. A training session completes when the final phase of the schedule has its
-stopping criteria met.
 
 Usage patterns have since broadened: gradual unfreezing is one of many, and schedules increasingly thaw adapters,
 latent models or chosen units rather than successive layers, often in interpretability experiments. Schedules can
 therefore also address a model through a :ref:`tunable view<tunable-views>`, by role and structure (experimental in
 2.15). :ref:`fts-evolution` says why, and when names and regexes are still the better tool.
+
+FTS can still orchestrate the gradual unfreezing of models via a schedule that is either implicitly generated (the
+default) or explicitly provided by the user (more computationally efficient). Fine-tuning phase transitions can be driven
+by epoch limits for each phase (``max_transition_epoch``), by criteria on a monitored metric (a plateau in validation
+loss, say), or by a composition of the two. A training session completes when the final phase of the schedule has its
+stopping criteria met. As discussed :ref:`below<phases-as-stages>`, other usage patterns that recast phases as stages have
+become more common. Fine-Tuning Scheduler will continue to accommodate its historical usage patterns as it evolves
+swiftly to support more capacious sets of experimental use cases moving forward.
+
+.. _phases-as-stages:
 
 Phases as Stages
 ****************
@@ -302,7 +316,9 @@ either integers or convertible to integers via ``int()``.
 
 .. tip::
 
-    Use of regex expressions can be convenient for specifying more complex schedules. Also, a per-phase maximum
+    Use of regex expressions can be convenient for specifying more complex schedules. A regex is matched from the start
+    of a parameter's name and need not reach its end, so ``layer.1.*`` also selects ``layer.10``: write
+    ``layer\.1\..*`` to select one layer of many. Also, a per-phase maximum
     learning rate (``lr``) and an epoch limit (``max_transition_epoch``) can be specified:
 
     .. code-block:: yaml
@@ -388,11 +404,13 @@ Footnotes
 *********
 
 .. [#] `Howard, J., & Ruder, S. (2018) <https://arxiv.org/pdf/1801.06146.pdf>`_. Fine-tuned Language Models for Text
- Classification. ArXiv, abs/1801.06146.
+ Classification. ArXiv, abs/1801.06146. :ref:`⏎<gradual-unfreezing-origin>`
 .. [#] `Chronopoulou, A., Baziotis, C., & Potamianos, A. (2019) <https://arxiv.org/pdf/1902.10547.pdf>`_. An
  embarrassingly simple approach for transfer learning from pretrained language models. arXiv preprint arXiv:1902.10547.
+ :ref:`⏎<gradual-unfreezing-origin>`
 .. [#] `Peters, M. E., Ruder, S., & Smith, N. A. (2019) <https://arxiv.org/pdf/1903.05987.pdf>`_. To tune or not to
  tune? adapting pretrained representations to diverse tasks. arXiv preprint arXiv:1903.05987.
+ :ref:`⏎<gradual-unfreezing-origin>`
 
 .. raw:: html
 

@@ -1,0 +1,218 @@
+# Fine-Tuning Scheduler
+
+> Fine-Tuning Scheduler (FTS, `pip install finetuning-scheduler`) runs training experiments on PyTorch models as schedules. Its main use is interpretability research and experimentation: train chosen adapters, interventions, latent models (SAEs, transcoders) or single neurons in stages, where each stage says what trains, what is refrozen and which state it starts from. The parts are selected by role, layer and component, so one experiment definition runs on many model families. Phased fine-tuning, such as gradual unfreezing, remains supported on both interfaces and is the secondary use.
+
+This file is for coding agents that write code with FTS. Its links are to the same version of the documentation as the file itself. Check the installed version first (`python -c "import finetuning_scheduler; print(finetuning_scheduler.__version__)"`), and look up classes and arguments in the pages below rather than from memory: everything under "Experiments as stages" is new in 2.15 and experimental, so it may change between releases. Request any page with the header `Accept: text/markdown` to read it as Markdown. To work on FTS itself, read [AGENTS.md](https://github.com/speediedan/finetuning-scheduler/blob/main/AGENTS.md) instead.
+
+## Choose a pattern
+
+- **An experiment** (compare conditions, train one part over another held fixed, tune selected neurons, train a pretrained SAE): stages, with `TuningScheduler` in your own PyTorch loop. Start here unless the task is plainly one of the next two.
+- **Phased fine-tuning** (thaw more of one model as training goes on): phases that accumulate, with either interface.
+- **A project built on a Lightning `Trainer`**: the `FinetuningScheduler` callback. It runs accumulating phases and takes roles and addresses, but refuses the stage keys.
+
+## Experiments as stages
+
+This compares two LoRA placements from one initial state, in one run. `model` is a Hugging Face causal LM with PEFT's LoRA on it.
+
+```python
+import torch
+import venngram
+from finetuning_scheduler import TuningScheduler
+from finetuning_scheduler.core.checkpoint import BestCheckpoint
+
+conditions = {
+    "mlp": "role:adapter & component:mlp.*",
+    "attention": "role:adapter & component:attn.*",
+}
+epochs_each = 2
+schedule, previous = {}, None
+for stage, (name, address) in enumerate(conditions.items()):
+    schedule[stage] = {
+        "params": [address],
+        "max_transition_epoch": epochs_each * (stage + 1),  # counts epochs of the whole run
+        "phase_config": {"condition": name},
+    }
+    if previous is not None:
+        schedule[stage] |= {"refreeze": [previous], "restore": "initial"}
+    previous = address
+
+results = {}
+fts = TuningScheduler(
+    model,
+    schedule,
+    optimizer=lambda groups: torch.optim.AdamW(groups, lr=2e-4),
+    view=venngram.view(model),  # gives each tensor its role, layer and component
+    checkpoint=BestCheckpoint("checkpoints", monitor="val_loss"),  # "initial" and "best" need a checkpoint policy
+)
+# an end hook sees a stage's outcome before the next stage restores
+fts.add_phase_hook(lambda event: results.update({event.phase_config["condition"]: evaluate(model)}), when="end")
+fts.setup()
+for epoch in fts.epochs(max_epochs=epochs_each * len(conditions)):
+    for batch in train_loader:
+        model(**batch).loss.backward()
+        fts.optimizer.step()  # always `fts.optimizer`: a stage can replace it
+        fts.optimizer.zero_grad()
+    fts.epoch_end({"val_loss": evaluate(model)})
+```
+
+To run the same experiment on another model family, change only the model.
+
+### What a stage can say
+
+| Key | Meaning |
+| --- | --- |
+| `params` | what the stage thaws: addresses, parameter names or regexes |
+| `refreeze` | what it takes out of training and out of the optimizer. Do not set `requires_grad` in a hook instead: the tensors would stay in the optimizer |
+| `restore` | what it starts from: `"initial"`, `"none"` (the state the previous stage ended with), `"best"`, `"best:<stage>"`, or a chooser function you register |
+| `promote` | makes a loaded, frozen `artifact` trainable as a `latent` |
+| `grad_transforms` | changes the gradients of selected tensors at each step (scale, clamp, project, or remove a direction) |
+| `phase_config` | your own data for the stage, given to hooks and gates |
+| `max_transition_epoch`, `max_transition_step` | when the stage ends, as an epoch or optimizer step of the whole run |
+
+Stages are phases in the API's names: a stage is a numbered phase of the schedule, and hooks are phase hooks.
+
+### Common experiments
+
+Each is the schedule only. The rest is as above.
+
+Train an adapter, then hold it fixed and train a latent model over it, from where the adapter ended:
+
+```python
+schedule = {
+    0: {"params": ["role:adapter"], "max_transition_epoch": 2},
+    1: {"params": ["role:latent:sae"], "refreeze": ["role:adapter"], "restore": "none"},
+}
+```
+
+Tune an adapter around a pretrained SAE that is loaded as an `artifact`, then train the SAE too:
+
+```python
+schedule = {
+    0: {"params": ["role:adapter"], "max_transition_epoch": 2},
+    1: {"params": ["role:latent:sae"], "promote": {"role:artifact": "latent:sae"}},
+}
+```
+
+Train only chosen neurons (here two output rows of one layer's query projection). Everything else in the tensor stays exactly as it was, weight decay and momentum included:
+
+```python
+schedule = {0: {"params": ["component:attn.q & layers:[1] & units:[0, 3] & of:grad"]}}
+```
+
+Train a component with a concept direction removed from its gradient:
+
+```python
+from finetuning_scheduler.core.grad_transforms import Reject
+
+target = "role:base & component:mlp.out & layers:[1]"
+schedule = {0: {"params": [target], "grad_transforms": {target: Reject(concept)}}}  # `concept`: a vector in the output space
+```
+
+This changes the gradient, not the step. Adam and AdamW rescale each element, so their steps still move the weights along the direction. Use SGD without weight decay when the weights must not move along it.
+
+Also useful: `fts.add_gate(check)` accepts or vetoes each finished stage, and `fts.export_best(roles=("adapter",))` writes only the tensors of a role.
+
+### Selecting parts of a model
+
+- **Roles:** `base` (the model's own weights), `adapter`, `intervention` (steering modules), `latent:<name>` (learned dictionaries), `artifact` (loaded and frozen until promoted) and `fitted` (computed, never trained). `role:adapter:math` is the adapter named `math`.
+- **Fields:** `role:`, `layers:` (`-4:` is the top four blocks, `[13]` one block), `component:` (`attn.q`, `mlp.*`, `ln2`, `embed`, the same names on every architecture), `module:` and `name:`. Combine them with ` & `, ` - ` and ` | `, with spaces around the operator.
+- **Where a view comes from:** `venngram.view(model)` for an architecture with a published map. For roles and layers alone on any model, use `CanonicalView(model, roles={"<parameter name>": "<role>"})` from `finetuning_scheduler`. Without a view, every parameter is `base`.
+- **Reuse:** name sets once in the schedule's `addresses` key, or in an address book file, and refer to them as `@<set>`.
+
+### Rules for stages
+
+- Every stage must change something, and something must be left training. Refused: thawing what already trains, refreezing what does not, and a stage that does both to one tensor.
+- Conditions that overlap therefore need the differences: to go from `<old>` to `<new>`, thaw `(<new>) - (<old>)` and refreeze `(<old>) - (<new>)`.
+- Without `restore`, and with a checkpoint policy, a stage starts from the run's best checkpoint so far, which may be an earlier condition's. When stages are conditions to compare, set `restore` on each.
+- A `PlateauTransition` keeps its best score across stages. Pass `reset_best_on_phase=True` to judge each stage against its own best.
+- The random streams keep going across `restore: "initial"`, so conditions see different data orders unless you control them.
+
+## Phased fine-tuning
+
+Without `refreeze`, phases accumulate: each thaws more, and what an earlier phase thawed keeps training. Parameter names and regexes are enough for this, and need no view.
+
+### In your own PyTorch loop
+
+```python
+from functools import partial
+
+import torch
+from finetuning_scheduler import PlateauTransition, TuningScheduler
+
+schedule = {0: {"params": [r"4\..*"], "max_transition_epoch": 2}, 1: {"params": [r"2\..*"]}}
+fts = TuningScheduler(
+    model,
+    schedule,  # a mapping, the path to a YAML file, or None for the default schedule
+    optimizer=partial(torch.optim.AdamW, lr=1e-3),
+    transition=PlateauTransition(monitor="val_loss", patience=2),
+)
+```
+
+The loop is the one above. Names are the model's own (`model.named_parameters()`). `gen_ft_schedule(model, directory)` from `finetuning_scheduler.core.schedule` writes the default schedule as YAML, to edit.
+
+### With Lightning
+
+```python
+import lightning as L
+from finetuning_scheduler import FinetuningScheduler
+
+# without `ft_schedule`, a default schedule is generated and used
+trainer = L.Trainer(max_epochs=30, callbacks=[FinetuningScheduler(ft_schedule="schedule.yaml")])
+trainer.fit(module, train_loader, val_loader)
+```
+
+- Log `val_loss` in `validation_step`: the default early stopping and checkpoint callbacks monitor it. To monitor something else, pass `FTSEarlyStopping` and `FTSCheckpoint` with your own `monitor`.
+- `FinetuningScheduler(gen_ft_sched_only=True)` writes the default schedule as YAML and exits without training.
+- Names are those of the `LightningModule`, so a network stored as `self.model` has names that start with `model.`. To use roles and addresses, set `module.tunable_view` to a view of the module.
+- The callback refuses the keys only the PyTorch API reads: `refreeze`, `restore`, `promote`, `grad_transforms` and `max_transition_step`.
+
+## Rules for every schedule
+
+- Phases are numbered 0, 1, 2 and so on, without gaps.
+- A regex is matched from the start of the name and need not reach its end, and an unescaped `.` matches any character. `layers.1.*` therefore also selects `layers.10` and `layers.11`. Write `layers\.1\..*`, or use the address `layers:1`.
+- Every entry must match something, and a tensor that is already training may not be thawed again. FTS refuses the schedule otherwise.
+- A phase ends at its `max_transition_epoch` or when its transition criteria are met, whichever comes first. Under the PyTorch API with no `transition`, every phase but the last must set `max_transition_epoch` or `max_transition_step`.
+
+Before a long run, call `setup()` on the real model and print the trainable parameters, and print them again in a start or end hook for the later stages. A schedule that compiles can still select the wrong tensors.
+
+## Guides
+
+- [Phases as stages]({docs}pytorch/plain_pytorch_loop.html#phase-stages): `refreeze`, `restore` and restore choosers, and on the same page transitions, hooks, gates, checkpoints and exact resume
+- [Tunable views]({docs}pytorch/tunable_views.html): views, roles, addresses, address books and export by role
+- [Tunable views, advanced]({docs}advanced/tunable_views_advanced.html): promotion, training part of a tensor, gradient transforms and treatments, writing a view, sharing books
+- [Why Fine-Tuning Scheduler is evolving]({docs}evolution.html): which approach fits which use
+- [Introduction]({docs}index.html): both interfaces side by side, and the schedule format
+- [Scheduled fine-tuning with Lightning]({docs}lightning/scheduled_fine_tuning.html): the callback, its dependencies, and the supported strategies and lr schedulers
+- [Versioning]({docs}versioning.html): the PyTorch, Python and Lightning versions each release supports, and what experimental means
+- [Changelog]({docs}generated/CHANGELOG.html): includes what changes when upgrading
+- [venngram](https://venngram.readthedocs.io/en/latest/): the address grammar, address books and component maps
+
+## Examples
+
+- [LoRA placement by address]({docs}examples/notebooks/tunable_views/lora_placement.html): placements compared as address schedules on Qwen3-0.6B
+- [Addressing across architectures]({docs}examples/notebooks/tunable_views/cross_architecture_addresses.html): one set of schedules on four model families
+- [Where does RL learn?]({docs}examples/notebooks/where_rl_learns/where_rl_learns.html): which parameters RL post-training needs
+- [interpretune]({docs}examples/integrations/interpretune.html): an interpretability framework that tunes through FTS, with links to its research examples
+- [SuperGLUE notebook, PyTorch API]({docs}examples/notebooks/superglue/fts_superglue_pytorch.html): phased fine-tuning
+- [SuperGLUE notebook, Lightning]({docs}examples/notebooks/superglue/fts_superglue_lightning.html): phased fine-tuning
+- [All examples]({docs}examples/index.html)
+
+## Distributed training
+
+- [FSDP2 and tensor parallelism in a PyTorch loop]({docs}pytorch/model_parallel_plain_loop.html)
+- [FSDP2 and tensor parallelism with Lightning]({docs}distributed/model_parallel_scheduled_fine_tuning.html)
+- [FSDP1 with Lightning]({docs}distributed/fsdp_scheduled_fine_tuning.html)
+- [Moving from FSDP1 to FSDP2]({docs}distributed/fsdp1_to_fsdp2_migration.html)
+
+## API reference
+
+- [PyTorch API]({docs}core_api.html)
+- [Lightning API]({docs}fts_api.html)
+- [MemProfiler API]({docs}memprofiler_api.html)
+
+## Optional
+
+- [Learning rate scheduler reinitialization]({docs}advanced/lr_scheduler_reinitialization.html)
+- [Optimizer reinitialization]({docs}advanced/optimizer_reinitialization.html)
+- [Memory profiling]({docs}profiling/memprofiler_profiling.html)
+- [Strategy adapter plugins]({docs}plugins/strategy_adapter_entry_points.html)
