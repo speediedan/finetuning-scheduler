@@ -10,7 +10,7 @@
 #   uv pip install -e ".[all]" --override requirements/ci/overrides.txt --torch-backend=auto
 
 # TEMPORARY, remove before merge: venngram 0.1.0 is not on PyPI yet, so CI takes the commit of its next release candidate (#140)
-venngram @ git+https://github.com/speediedan/venngram.git@7cb16165a1fbf622ff92a06c295a01318f43db15
+venngram @ git+https://github.com/speediedan/venngram.git@f8c7b737a969f48aa18747a9e31d2de6bc8efeb8
 
 # Lightning commit pin - update this when testing against new Lightning commits (here: the 2.6.6 release tag)
 lightning @ git+https://github.com/Lightning-AI/lightning.git@771017e4f39b314b49abd4a1d65905c74268d248
