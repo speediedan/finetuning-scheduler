@@ -1,0 +1,104 @@
+# Fine-Tuning Scheduler
+
+> Fine-Tuning Scheduler (FTS, `pip install finetuning-scheduler`) runs multi-phase training schedules for PyTorch models. A schedule says which parameters to thaw in each phase. FTS thaws them, adds them to the optimizer, and decides when each phase ends. It works through a Lightning callback (`FinetuningScheduler`, stable) or your own PyTorch training loop (`TuningScheduler`, experimental). Both use the same schedule format.
+
+This file is for coding agents that write code with FTS. Its links are to the same version of the documentation as the file itself. Check the installed version first (`python -c "import finetuning_scheduler; print(finetuning_scheduler.__version__)"`), and look up classes and arguments in the pages below rather than from memory: the PyTorch API, tunable views and addresses are new in 2.15. Request any page with the header `Accept: text/markdown` to read it as Markdown. To work on FTS itself, read [AGENTS.md](https://github.com/speediedan/finetuning-scheduler/blob/main/AGENTS.md) instead.
+
+## Choose an interface
+
+- The project trains with a Lightning `Trainer`: add the `FinetuningScheduler` callback.
+- The project has its own PyTorch loop: build a `TuningScheduler` and iterate over its epochs.
+- Select parameters by name or regex unless the task needs more. Use a tunable view and addresses only to select by role, layer or component, or to run one schedule over several model families.
+
+## Lightning
+
+```python
+import lightning as L
+from finetuning_scheduler import FinetuningScheduler
+
+# without `ft_schedule`, a default schedule is generated and used
+trainer = L.Trainer(max_epochs=30, callbacks=[FinetuningScheduler(ft_schedule="schedule.yaml")])
+trainer.fit(module, train_loader, val_loader)
+```
+
+- Log `val_loss` in `validation_step`: the default early stopping and checkpoint callbacks monitor it. To monitor something else, pass `FTSEarlyStopping` and `FTSCheckpoint` with your own `monitor`.
+- `FinetuningScheduler(gen_ft_sched_only=True)` writes the default schedule as YAML and exits without training. Edit that file rather than writing parameter names by hand.
+- Names are those of the `LightningModule`, so a network stored as `self.model` has names that start with `model.`.
+
+## Your own PyTorch loop
+
+```python
+from functools import partial
+
+import torch
+from finetuning_scheduler import PlateauTransition, TuningScheduler
+
+schedule = {0: {"params": [r"4\..*"], "max_transition_epoch": 2}, 1: {"params": [r"2\..*"]}}
+fts = TuningScheduler(
+    model,
+    schedule,  # a mapping, the path to a YAML file, or None for the default schedule
+    optimizer=partial(torch.optim.AdamW, lr=1e-3),
+    transition=PlateauTransition(monitor="val_loss", patience=2),
+)
+fts.setup()
+for epoch in fts.epochs(max_epochs=30):
+    for x, y in train_loader:
+        torch.nn.functional.cross_entropy(model(x), y).backward()
+        fts.optimizer.step()
+        fts.optimizer.zero_grad()
+    fts.epoch_end({"val_loss": evaluate(model)})
+```
+
+- Pass an optimizer factory, and always step `fts.optimizer`: a phase can replace the optimizer, and the retired one refuses to step.
+- Names are the model's own (`model.named_parameters()`), with no `model.` prefix added.
+- `gen_ft_schedule(model, directory)` from `finetuning_scheduler.core.schedule` writes the default schedule as YAML.
+
+## Rules a schedule must follow
+
+- Phases are numbered 0, 1, 2 and so on, without gaps. Each lists `params`: exact parameter names or regexes.
+- A regex is matched from the start of the name and need not reach its end, and an unescaped `.` matches any character. `layers.1.*` therefore also selects `layers.10` and `layers.11`. Write `layers\.1\..*`.
+- Every entry must match a parameter, and no parameter may appear in two phases. FTS refuses the schedule otherwise.
+- Phases accumulate: what an earlier phase thawed keeps training. `refreeze` and `restore` change that, under the PyTorch API only.
+- A phase ends at its `max_transition_epoch` or when its transition criteria are met, whichever comes first. Under the PyTorch API with no `transition`, every phase but the last must set `max_transition_epoch` or `max_transition_step`.
+- With checkpointing on, each new phase starts from the run's best checkpoint so far, not from the last state.
+- The Lightning callback refuses keys that only the PyTorch API reads: `max_transition_step`, `refreeze`, `restore`, `promote` and `grad_transforms`.
+
+Before a long run, set up the scheduler on the real model and print the trainable parameters of phase 0. A schedule that loads can still select the wrong tensors.
+
+## Guides
+
+- [Introduction]({docs}index.html): both interfaces side by side, the schedule format, phase transitions and resuming
+- [Scheduled fine-tuning with Lightning]({docs}lightning/scheduled_fine_tuning.html): the callback, its dependencies, and the supported strategies and lr schedulers
+- [Plain PyTorch loop]({docs}pytorch/plain_pytorch_loop.html): transition policies, checkpoints, exact resume, hooks and gates, phases as stages
+- [Tunable views]({docs}pytorch/tunable_views.html): select tensors by role, layer and component (experimental)
+- [Versioning]({docs}versioning.html): the PyTorch, Python and Lightning versions each release supports, and what experimental means
+- [Changelog]({docs}generated/CHANGELOG.html): includes what changes when upgrading
+
+## Distributed training
+
+- [FSDP2 and tensor parallelism with Lightning]({docs}distributed/model_parallel_scheduled_fine_tuning.html)
+- [FSDP2 and tensor parallelism in a PyTorch loop]({docs}pytorch/model_parallel_plain_loop.html)
+- [FSDP1 with Lightning]({docs}distributed/fsdp_scheduled_fine_tuning.html)
+- [Moving from FSDP1 to FSDP2]({docs}distributed/fsdp1_to_fsdp2_migration.html)
+
+## Examples
+
+- [All examples]({docs}examples/index.html)
+- [SuperGLUE notebook, Lightning]({docs}examples/notebooks/superglue/fts_superglue_lightning.html)
+- [SuperGLUE notebook, PyTorch API]({docs}examples/notebooks/superglue/fts_superglue_pytorch.html)
+- [LoRA placement by address]({docs}examples/notebooks/tunable_views/lora_placement.html)
+
+## API reference
+
+- [Lightning API]({docs}fts_api.html)
+- [PyTorch API]({docs}core_api.html)
+- [MemProfiler API]({docs}memprofiler_api.html)
+
+## Optional
+
+- [Learning rate scheduler reinitialization]({docs}advanced/lr_scheduler_reinitialization.html)
+- [Optimizer reinitialization]({docs}advanced/optimizer_reinitialization.html)
+- [Tunable views, advanced]({docs}advanced/tunable_views_advanced.html)
+- [Memory profiling]({docs}profiling/memprofiler_profiling.html)
+- [Strategy adapter plugins]({docs}plugins/strategy_adapter_entry_points.html)
+- [Why Fine-Tuning Scheduler is evolving]({docs}evolution.html)

@@ -41,6 +41,13 @@ when each approach fits.
    tutorial<examples/notebooks/superglue/fts_superglue_pytorch>`) and, for those using the
    :py:class:`~lightning.pytorch.cli.LightningCLI`, a :ref:`CLI-based<scheduled-fine-tuning-superglue>` example.
 
+.. admonition:: Using a coding agent?
+   :class: tip
+
+   These docs are written for agents as well as people. Point yours to `llms.txt <llms.txt>`__: a short usage guide for this
+   version, with the rules a schedule must follow and an index of these pages. Any page here is also served as Markdown to
+   a request with the header ``Accept: text/markdown``.
+
 Setup
 *****
 `uv <https://docs.astral.sh/uv/>`_ is the preferred installation approach for
@@ -308,7 +315,9 @@ either integers or convertible to integers via ``int()``.
 
 .. tip::
 
-    Use of regex expressions can be convenient for specifying more complex schedules. Also, a per-phase maximum
+    Use of regex expressions can be convenient for specifying more complex schedules. A regex is matched from the start
+    of a parameter's name and need not reach its end, so ``layer.1.*`` also selects ``layer.10``: write
+    ``layer\.1\..*`` to select one layer of many. Also, a per-phase maximum
     learning rate (``lr``) and an epoch limit (``max_transition_epoch``) can be specified:
 
     .. code-block:: yaml
