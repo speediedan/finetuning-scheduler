@@ -95,8 +95,9 @@ A few things to note:
 - **Phases advance at epoch boundaries.** A decision reported by ``epoch_end`` takes effect at the start of the next
   epoch, and at most one phase starts per epoch.
 - **With a checkpoint policy, the best state is restored at each phase boundary** (``restore_best``, on by default
-  when ``checkpoint`` is given), as the Lightning callback does: the next phase starts from the best model, optimizer
-  and lr scheduler state of the phase that just ended.
+  when ``checkpoint`` is given), as the Lightning callback does: the next phase starts from the model and optimizer
+  state of the run's best checkpoint so far, which may be an earlier phase's. The lr state stays the latest. A phase's
+  ``restore`` key changes what it starts from (see :ref:`phase-stages`).
 - **The schedule** may be the path to a schedule YAML file in the :ref:`usual format<specifying schedule>`, as above,
   the same schedule as a mapping (``{0: {"params": ["4.weight", "4.bias"], "max_transition_epoch": 2}, ...}``), or
   ``None``, which generates the default schedule (parameters thawed in pairs, starting from the last registered
@@ -123,8 +124,9 @@ Without any policy, every phase but the final one must set ``max_transition_epoc
 
 Schedule Keys for the PyTorch API
 *********************************
-These per-phase keys belong to the PyTorch API. The Lightning callback refuses ``max_transition_step``, ``refreeze`` and
-``restore`` rather than ignoring them:
+The PyTorch API reads these per-phase keys. The Lightning callback reads ``phase_config`` and ``pg_overrides`` too (except
+phase 0's ``pg_overrides``, whose groups ``configure_optimizers`` builds), and refuses the others rather than ignoring
+them:
 
 - ``max_transition_step``: end the phase at a global optimizer-step count (call ``step_end()`` after each step);
 - ``phase_config``: a mapping handed to phase hooks and gates for that phase (for example a per-phase loss weight).
@@ -132,7 +134,9 @@ These per-phase keys belong to the PyTorch API. The Lightning callback refuses `
   works);
 - ``pg_overrides``: optimizer options applied to the parameter group the phase adds, for example
   ``{"weight_decay": 0.0}`` (``params`` and ``lr`` have their own keys);
-- ``refreeze`` and ``restore``: see :ref:`phase-stages`.
+- ``refreeze`` and ``restore``: see :ref:`phase-stages`;
+- ``promote``: see :ref:`tunable-views-promotion`;
+- ``grad_transforms``: see :ref:`tunable-views-gradient-transforms`.
 
 .. _phase-stages:
 

@@ -23,6 +23,7 @@ import torch
 import yaml
 from venngram.book import SCHEMA_VERSION as BOOK_SCHEMA
 
+from finetuning_scheduler.core.books import schedule_book
 from finetuning_scheduler.core.compile import compile_schedule
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 from finetuning_scheduler.core.executor import TuningSchedulerExecutor
@@ -382,7 +383,29 @@ def test_an_export_refuses_what_a_book_cannot_hold(transforms, kwargs, match):
         _fts(schedule).export_book(**kwargs)
 
 
+def test_an_export_refuses_set_names_the_schedules_books_already_use():
+    schedule = {"addresses": {"sets": {"phase_0": {"module": "1"}}},
+                0: {"params": ["@phase_0"], "grad_transforms": {"module:1": HALF}}}
+    with pytest.raises(FTSConfigurationError, match=r"address books already define \['phase_0'\], which the exported"):
+        _fts(schedule).export_book(model=TOY)
+
+
+def test_a_book_of_a_treatment_no_address_book_has_is_refused():
+    with pytest.raises(FTSConfigurationError, match="Phase 0's `grad_transforms` names the treatment `loud`, which none"
+                                                    " of the schedule's address books have"):
+        schedule_book({0: {"params": ["1.weight"], "grad_transforms": "loud"}}, name="toy")
+
+
 # resume
+
+
+def test_a_state_saved_before_setup_holds_no_transforms_state():
+    fts = TuningScheduler(_model(), _schedule({0: {"params": ["module:1"], "grad_transforms": {
+        "module:1": Noise(std=0.1, seed=0)}}}), optimizer=SGD)
+    before = fts.state_dict()
+    assert before["depth"] == 0 and before["view_digest"] is None and "transform_state" not in before
+    fts.setup()
+    assert sorted(fts.state_dict()["transform_state"]) == ["1.bias#0"]
 
 
 def _make(tmp_path, name, optimizer, **kwargs):

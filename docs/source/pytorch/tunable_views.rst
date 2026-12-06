@@ -138,9 +138,9 @@ each adapter library whose modules the model carries (PEFT's LoRA, a spliced SAE
 Neither needs code, so an architecture or an adapter library is covered once its maps are published. For an
 architecture venngram has no map for, the ``tunable-view-generator`` agent skill (in the repository's
 ``.agents/skills/``) drafts one from the model's module tree and verifies it, without downloading weights, and can
-then register it: in the running process, or by publishing it for a registry to index. venngram's README describes the
+then register it: in the running process, or by publishing it for a registry to index. venngram's documentation describes the
 maps, where they are looked up, offline use, and writing one
-(`Maps: base and overlay <https://github.com/speediedan/venngram#maps-base-and-overlay>`_). A view of your own, for a
+(`Maps: base and overlay <https://venngram.readthedocs.io/en/latest/models.html#maps-base-and-overlay>`_). A view of your own, for a
 vocabulary or behavior no map gives, is covered in :ref:`tunable-views-writing`.
 
 .. _tunable-views-roles:
@@ -246,7 +246,7 @@ A schedule names its sets in a top-level ``addresses`` key: an inline book (a ma
     1:
       params: ["@rest"]
 
-The grammar and address books are `venngram <https://github.com/speediedan/venngram#addresses>`__'s, and venngram ships
+The grammar and address books are `venngram <https://venngram.readthedocs.io/en/latest/addresses.html>`__'s, and venngram ships
 an agent skill for them, ``venngram-addressing``. Books can also be published and named by reference, and a schedule can be exported as a book: see
 :ref:`tunable-views-advanced`.
 

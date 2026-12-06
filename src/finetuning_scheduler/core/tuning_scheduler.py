@@ -40,7 +40,6 @@ from torch import nn, Tensor
 from torch.optim import Optimizer
 from torch.utils.hooks import RemovableHandle
 from venngram import AddressBook
-from venngram.errors import VenngramError
 
 from finetuning_scheduler.core import optim as core_optim
 from finetuning_scheduler.core import phase as core_phase
@@ -211,9 +210,9 @@ class TuningScheduler:
         checkpoint: A checkpoint policy (for example
             :class:`~finetuning_scheduler.core.checkpoint.BestCheckpoint`), offered each epoch's metrics; the training
             state is saved whenever it reports a new best.
-        restore_best: Restore the best checkpoint's model, optimizer and lr scheduler state at each phase boundary, as
-            the Lightning callback does. Defaults to ``True`` when a ``checkpoint`` policy is given. A phase's
-            ``restore`` key overrides it for that boundary.
+        restore_best: Restore the model and optimizer state of the run's best checkpoint so far at each phase boundary,
+            as the Lightning callback does (the lr state stays the latest). Defaults to ``True`` when a ``checkpoint``
+            policy is given. A phase's ``restore`` key overrides it for that boundary.
         capture_rng: Include every random generator's state in :meth:`save` (and, by default, in
             :meth:`resume_state`), so :meth:`load` resumes the random streams exactly.
         max_depth: The deepest phase to run; ``-1`` runs every phase.
@@ -1902,10 +1901,8 @@ class TuningScheduler:
         """Compile the schedule with each phase naming its exported treatment (beside the schedule's own books) and
         refuse the export when a tensor's transforms differ from the schedule's."""
         assert self._compiled is not None
-        try:
-            exported = AddressBook.from_mapping(book, source="the exported book", inline=True)
-        except VenngramError as err:
-            raise FTSConfigurationError(f"The exported book does not load: {err}") from err
+        # `schedule_book` refused a book that does not load
+        exported = AddressBook.from_mapping(book, source="the exported book", inline=True)
         sets = self._address_sets
         clash = sorted(set(sets) & set(exported.sets()))
         if clash:

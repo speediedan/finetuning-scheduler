@@ -45,8 +45,8 @@ plan.
     * - ``use_orig_params``
       - nothing: FSDP2 always keeps the original parameters, as ``DTensor`` s
     * - mixed precision (FSDP1's ``MixedPrecision``, which Lightning derives from the Trainer's ``precision``)
-      - ``fully_shard``'s ``mp_policy`` (a ``MixedPrecisionPolicy`` object, so given in Python, for example in
-        ``fsdp_default_kwargs``)
+      - ``fully_shard``'s ``mp_policy``, on an ``fsdp_plan`` entry or in ``fsdp_default_kwargs``: a mapping of
+        ``MixedPrecisionPolicy`` arguments (``{param_dtype: bfloat16}``), so YAML can give it, or the object itself
     * - ``cpu_offload: True``
       - refused under ``ModelParallelStrategy`` (see the
         :ref:`CPU offload note<model-parallel-fsdp2-auto-plan-aliases>`); use the PyTorch API

@@ -9,8 +9,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import sys
+
 import pytest
 import torch
+
+if sys.platform == "win32":  # the crash ends the process, so it cannot be an expected failure of one test
+    pytest.skip("torch's CPU bfloat16 Linear kills some hosted Windows runners with an illegal instruction (#258)",
+                allow_module_level=True)
 
 pytest.importorskip("transformers")
 try:

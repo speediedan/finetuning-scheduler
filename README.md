@@ -61,6 +61,9 @@ ______________________________________________________________________
 # Install uv if you haven't already (one-time setup)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
+# Create and activate a virtual environment (skip this if one is already active)
+uv venv && source .venv/bin/activate
+
 # Install Fine-Tuning Scheduler
 uv pip install finetuning-scheduler
 ```
@@ -141,7 +144,7 @@ uv pip install -e ".[all]"
 
 The prerelease version is configured via `requirements/ci/torch-pre.txt`. The `lock_ci_requirements.sh` and `build_fts_env.sh` scripts will read this file to determine whether to pre-install a prerelease PyTorch during builds.
 
-#### Install a specific FTS version from source using the standalone `pytorch-lighting` package:
+#### Install a specific FTS version from source using the standalone `pytorch-lightning` package:
 
 ```bash
 export FTS_VERSION=2.14.1
@@ -171,7 +174,7 @@ from finetuning_scheduler import FinetuningScheduler
 trainer = L.Trainer(callbacks=[FinetuningScheduler()])
 ```
 
-Get started by following [the Fine-Tuning Scheduler introduction](https://finetuning-scheduler.readthedocs.io/en/stable/index.html) which includes a [CLI-based example](https://finetuning-scheduler.readthedocs.io/en/stable/index.html#example-scheduled-fine-tuning-for-superglue) or by following the [notebook-based](https://finetuning-scheduler.readthedocs.io/en/latest/examples/notebooks/superglue/fts_superglue_lightning.html) Fine-Tuning Scheduler tutorial.
+Get started by following [the Fine-Tuning Scheduler introduction](https://finetuning-scheduler.readthedocs.io/en/stable/index.html) which includes a [CLI-based example](https://finetuning-scheduler.readthedocs.io/en/latest/examples/cli/superglue_cli.html) or by following the [notebook-based](https://finetuning-scheduler.readthedocs.io/en/latest/examples/notebooks/superglue/fts_superglue_lightning.html) Fine-Tuning Scheduler tutorial.
 
 ______________________________________________________________________
 
@@ -181,13 +184,13 @@ ______________________________________________________________________
 
 Now that the core Lightning package is `lightning` rather than `pytorch-lightning`, Fine-Tuning Scheduler (FTS) by default depends upon the `lightning` package rather than the standalone `pytorch-lightning`. If you would like to continue to use FTS with the standalone `pytorch-lightning` package instead, you can still do so as follows:
 
-Install a given FTS release (for example v2.0.0) using standalone `pytorch-lightning`:
+Install a given FTS release (for example v2.14.1) using standalone `pytorch-lightning`:
 
 ```bash
-export FTS_VERSION=2.0.0
+export FTS_VERSION=2.14.1
 export PACKAGE_NAME=pytorch
-wget https://github.com/speediedan/finetuning-scheduler/releases/download/v${FTS_VERSION}/finetuning-scheduler-${FTS_VERSION}.tar.gz
-uv pip install finetuning-scheduler-${FTS_VERSION}.tar.gz
+wget https://github.com/speediedan/finetuning-scheduler/releases/download/v${FTS_VERSION}/finetuning_scheduler-${FTS_VERSION}.tar.gz
+uv pip install finetuning_scheduler-${FTS_VERSION}.tar.gz
 ```
 
 ### Dynamic Versioning
@@ -222,8 +225,8 @@ ______________________________________________________________________
 
 - [Notebook-based Tutorial](https://finetuning-scheduler.readthedocs.io/en/latest/examples/notebooks/superglue/fts_superglue_lightning.html)
 - [PyTorch API Notebook-based Tutorial](https://finetuning-scheduler.readthedocs.io/en/latest/examples/notebooks/superglue/fts_superglue_pytorch.html) (experimental, new in 2.15)
-- [CLI-based Tutorial](https://finetuning-scheduler.readthedocs.io/en/stable/#example-scheduled-fine-tuning-for-superglue)
-- [FSDP Scheduled Fine-Tuning](https://finetuning-scheduler.readthedocs.io/en/stable/advanced/fsdp_scheduled_fine_tuning.html)
+- [CLI-based Tutorial](https://finetuning-scheduler.readthedocs.io/en/latest/examples/cli/superglue_cli.html)
+- [FSDP Scheduled Fine-Tuning](https://finetuning-scheduler.readthedocs.io/en/latest/distributed/fsdp_scheduled_fine_tuning.html)
 - [LR Scheduler Reinitialization](https://finetuning-scheduler.readthedocs.io/en/stable/advanced/lr_scheduler_reinitialization.html) (advanced)
 - [Optimizer Reinitialization](https://finetuning-scheduler.readthedocs.io/en/stable/advanced/optimizer_reinitialization.html) (advanced)
 
@@ -250,19 +253,19 @@ See the [versioning documentation](https://finetuning-scheduler.readthedocs.io/e
 | :---------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 |      Linux \[GPUs\*\*\]       |                                                                                                            -                                                                                                             | [![Build Status](https://dev.azure.com//speediedan/finetuning-scheduler/_apis/build/status/Multi-GPU%20&%20Example%20Tests?branchName=main)](https://dev.azure.com/speediedan/finetuning-scheduler/_build/latest?definitionId=1&branchName=main) |
 |     Linux (Ubuntu 22.04)      | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
-|           OSX (14)            | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
+|          macOS (15)           | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
 |        Windows (2022)         | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
 
 - The left column is the **oldest** supported PyTorch version, the right column the **latest** tested. PyTorch `2.12.0` is only exercised with Python `3.11`; the latest is exercised with both `3.11` and `3.13`.
-- The `main` branch tracks the **PyTorch 2.15 release candidates** (the `test` channel), so the latest column is currently an RC rather than a published release. Released FTS versions always pin a stable PyTorch. See the [compatibility table](https://finetuning-scheduler.readthedocs.io/en/stable/versioning.html).
+- The supported PyTorch, Python and Lightning versions of each FTS release are in the [compatibility table](https://finetuning-scheduler.readthedocs.io/en/stable/versioning.html).
 - All GitHub Actions legs above are **CPU-only** (no CUDA).
-- \*\* Multi-GPU tests run on Azure Pipelines against **PyTorch `2.15.0` (RC) / CUDA `13.2` (toolkit `13.2.1`) / Python `3.13`**, on one RTX 4090 and one RTX 2070 SUPER.
+- \*\* Multi-GPU tests run on Azure Pipelines against **PyTorch `2.15.0` / CUDA `13.2` (toolkit `13.2.1`) / Python `3.13`**, on one RTX 4090 and one RTX 2070 SUPER.
 
 </details>
 
 ## Community
 
-Fine-Tuning Scheduler is developed and maintained by the community in close communication with the [Lightning team](https://pytorch-lightning.readthedocs.io/en/stable/governance.html). Thanks to everyone in the community for their tireless effort building and improving the immensely useful core Lightning project.
+Fine-Tuning Scheduler is developed and maintained by the community in close communication with the [Lightning team](https://lightning.ai/docs/pytorch/stable/community/governance.html). Thanks to everyone in the community for their tireless effort building and improving the immensely useful core Lightning project.
 
 PR's welcome! Please see the [contributing guidelines](https://finetuning-scheduler.readthedocs.io/en/stable/generated/CONTRIBUTING.html) (which are essentially the same as Lightning's).
 

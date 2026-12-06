@@ -97,6 +97,16 @@ def test_refusals_name_what_was_met_and_leave_the_model_whole(gloo_pool):
 
 
 @GLOO
+def test_distributed_inputs_compute_what_plain_ones_do(gloo_pool):
+    """Inputs that arrive as ``DTensor``\\ s, replicated or split by token, give the output and the gradients the
+    whole module gives on plain inputs."""
+    record = assert_ranks_agree(gloo_pool.run(ep.dtensor_inputs, style=STYLE))
+    assert set(record) == {"replicated", "split"}
+    for name, rel in record.items():
+        assert max(rel.values()) <= TOL, (name, rel)
+
+
+@GLOO
 def test_transformers_kernels_on_split_experts(gloo_pool):
     """Transformers' own experts decorator, eager and ``grouped_mm``, each reading the local expert count."""
     record = assert_ranks_agree(gloo_pool.run(ep.kernels, style=STYLE))

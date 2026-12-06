@@ -299,7 +299,7 @@ The two different demo schedule configurations are composed with shared defaults
 
 .. code-block:: bash
 
-    cd ./fts_examples
+    cd src/fts_examples
     # Demo lr scheduler reinitialization with an explicitly defined fine-tuning schedule:
     python fts_superglue.py fit --config config/advanced/reinit_lr/fts_explicit_reinit_lr.yaml
 
