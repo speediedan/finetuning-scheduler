@@ -50,7 +50,7 @@ The demo schedule configurations are composed with the basic FTS example's share
 
 .. code-block:: bash
 
-    cd ./fts_examples
+    cd src/fts_examples
 
     # there is an open issue regarding superfluous profiler messages (still as of 2023.04.15)
     # setting the environmental variable below is a workaround to keep the example output clean:

@@ -295,7 +295,7 @@ have available!
 
 .. code-block:: bash
 
-    cd ./fts_examples/model_parallel && \
+    cd src/fts_examples/model_parallel && \
     python mp_examples.py fit --config config/fts_fsdp_profiling.yaml --config config/profiling/memprofiler_demo.yaml
 
 1. ``FSDP2MemTracker`` tracking data for rank 0:

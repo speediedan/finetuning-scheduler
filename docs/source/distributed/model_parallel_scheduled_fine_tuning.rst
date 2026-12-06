@@ -164,7 +164,7 @@ with the same set of shared defaults , (``./config/defaults/*.yaml``) and can be
 
 .. code-block:: bash
 
-    cd ./fts_examples/model_parallel
+    cd src/fts_examples/model_parallel
 
     # Training with FSDP2 'Auto' Plan:
     python mp_examples.py fit --config config/fts_fsdp_auto_plan.yaml
@@ -243,10 +243,10 @@ for all specified FSDP2 instances like so:
   :emphasize-lines: 3-4
 
     strategy_adapter_cfg:
-    fsdp_default_kwargs:
+      fsdp_default_kwargs:
         reshard_after_forward: True  # default value of a normal ``fully_shard`` kwarg
         act_ckpt: ['composable']  # use composable AC with default kwargs
-    fsdp_plan: {'model.output': {}, 'model.layers.\d*$': {}, 'model': {}}
+      fsdp_plan: {'model.output': {}, 'model.layers.\d*$': {}, 'model': {}}
 
 The plan shards the transformer itself (``model``) last, so its embeddings are sharded too: a parameter that no FSDP
 module manages would remain a plain tensor beside the DTensors in the optimizer's parameter groups.
@@ -256,8 +256,8 @@ override ``LightningModule.configure_model``!
 
 The same two examples through the PyTorch API need no strategy adapter at all: the plan is applied with
 :func:`finetuning_scheduler.shard_model` before :meth:`~finetuning_scheduler.TuningScheduler.setup`, on the model
-itself rather than on a ``LightningModule`` holding it (so its modules are named ``output``, ``layers.0`` and so
-on, without the ``model.`` prefix):
+itself rather than on a ``LightningModule`` holding it. Its modules and parameters are therefore named ``output``,
+``layers.0.attention.wq.weight`` and so on, without the ``model.`` prefix, in the plan and in the schedule alike:
 
 .. code-block:: python
 
@@ -268,8 +268,22 @@ on, without the ``model.`` prefix):
         r"layers.\d*$": {},  # default ``fully_shard`` kwargs used here
     }
 
+    my_schedule = {  # ``llama_ft_schedule.yaml`` without the ``model.`` prefix
+        0: {"params": ["output.weight", "norm.*"], "max_transition_epoch": 1},
+        1: {
+            "params": [r"layers.3.(feed_forward|ffn_norm|attention.w.*|attention_norm).*"],
+            "max_transition_epoch": 2,
+        },
+        2: {
+            "params": [
+                r"layers.[0-2].(feed_forward|ffn_norm|attention.w.*|attention_norm).*",
+                "tok_embeddings.weight",
+            ]
+        },
+    }
+
     shard_model(model, mesh["data_parallel"], my_plan)
-    fts = TuningScheduler(model, "config/defaults/llama_ft_schedule.yaml", max_depth=2, ...)
+    fts = TuningScheduler(model, my_schedule, max_depth=2, ...)
     fts.setup()
 
 And the YAML form, with the defaults as ``default_kwargs`` (``shard_model`` shards the root itself last, so the plan
@@ -304,7 +318,7 @@ needs no entry for it):
 
 .. code-block:: bash
 
-    cd ./fts_examples/model_parallel
+    cd src/fts_examples/model_parallel
     python mp_examples.py fit --config config/fts_fsdp_auto_plan.yaml
 
 .. tip::
@@ -368,7 +382,7 @@ As you can observe in (``./mp_examples.py``) our TP plan in this example is appl
 
 .. code-block:: bash
 
-    cd ./fts_examples/model_parallel
+    cd src/fts_examples/model_parallel
     python mp_examples.py fit --config config/fts_tp_plan.yaml
 
 .. _model-parallel-fsdp1-resume:

@@ -211,9 +211,9 @@ class TuningScheduler:
         checkpoint: A checkpoint policy (for example
             :class:`~finetuning_scheduler.core.checkpoint.BestCheckpoint`), offered each epoch's metrics; the training
             state is saved whenever it reports a new best.
-        restore_best: Restore the best checkpoint's model, optimizer and lr scheduler state at each phase boundary, as
-            the Lightning callback does. Defaults to ``True`` when a ``checkpoint`` policy is given. A phase's
-            ``restore`` key overrides it for that boundary.
+        restore_best: Restore the model and optimizer state of the run's best checkpoint so far at each phase boundary,
+            as the Lightning callback does (the lr state stays the latest). Defaults to ``True`` when a ``checkpoint``
+            policy is given. A phase's ``restore`` key overrides it for that boundary.
         capture_rng: Include every random generator's state in :meth:`save` (and, by default, in
             :meth:`resume_state`), so :meth:`load` resumes the random streams exactly.
         max_depth: The deepest phase to run; ``-1`` runs every phase.
