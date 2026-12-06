@@ -262,9 +262,10 @@ toctree in the sidebar, since every page is a child of `index`). The theme drops
 
 ### The usage guide for agents
 
-`docs/source/llms.txt` tells an agent how to use the library: which interface, the rules a schedule must follow, and where
-each page is. It is written by hand and published by `docs/source/_ext/llms_txt.py`, which points its `{docs}` links at
-the version being built and fails the build on a link to a page that does not exist. Read the Docs serves it at each
+`docs/source/llms.txt` tells an agent how to use the library. It leads with interpretability research and experiments as
+stages, the main use, and keeps accumulating phases and the Lightning callback as the supported secondary one. The rules a
+schedule must follow and an index of the pages come after. It is written by hand and published by `docs/source/_ext/llms_txt.py`, which points its `{docs}` links at
+the version being built and fails the build on a link to a page or anchor that does not exist. Read the Docs serves it at each
 version's root, and at the site's root from the default version. **Update it with any change to the schedule format, to
 either interface's basic usage, or to the docs' page layout**, and run its code after editing it.
 

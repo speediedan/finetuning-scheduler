@@ -45,7 +45,8 @@ when each approach fits.
    :class: tip
 
    These docs are written for agents as well as people. Point yours to `llms.txt <llms.txt>`__: a short usage guide for this
-   version, with the rules a schedule must follow and an index of these pages. Any page here is also served as Markdown to
+   version, with interpretability experiments as stages first, the rules a schedule must follow, and an index of these
+   pages. Any page here is also served as Markdown to
    a request with the header ``Accept: text/markdown``.
 
 Setup

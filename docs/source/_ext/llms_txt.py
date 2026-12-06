@@ -12,7 +12,7 @@
 """Publishes ``llms.txt``, the usage guide for coding agents, with the documentation it links to.
 
 ``docs/source/llms.txt`` is written by hand. The build replaces ``{docs}`` in it with the address of the version being
-built, so each version's file links to that version's pages, and refuses a link to a page the build did not write.
+built, so each version's file links to that version's pages, and refuses a link to a page or anchor the build did not write.
 """
 
 import re
@@ -25,10 +25,14 @@ def write_llms_txt(app, exception):
     if exception is not None or app.builder.name != "html":
         return
     text = (Path(app.srcdir) / "llms.txt").read_text(encoding="utf-8")
-    pages = re.findall(r"\{docs\}([^)#\s]+)", text)
-    missing = [page for page in pages if not (Path(app.outdir) / page).is_file()]
-    if missing or not pages:
-        raise ExtensionError(f"docs/source/llms.txt links to pages this build did not write: {missing or 'no links'}")
+    links = re.findall(r"\{docs\}([^)#\s]+)(?:#([^)\s]+))?", text)
+    missing = []
+    for page, anchor in links:
+        html = Path(app.outdir) / page
+        if not html.is_file() or (anchor and f'id="{anchor}"' not in html.read_text(encoding="utf-8")):
+            missing.append(f"{page}#{anchor}" if anchor else page)
+    if missing or not links:
+        raise ExtensionError(f"docs/source/llms.txt links to pages or anchors this build did not write: {missing or 'no links'}")
     base = app.config.html_baseurl.rstrip("/") + "/"
     (Path(app.outdir) / "llms.txt").write_text(text.replace("{docs}", base), encoding="utf-8")
 

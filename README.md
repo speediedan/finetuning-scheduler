@@ -184,7 +184,7 @@ These docs are written for agents as well as people. Copy this prompt into yours
 I'm using Fine-Tuning Scheduler (the finetuning-scheduler package). Before you write any code with it:
 
 1. Check the installed version: python -c "import finetuning_scheduler; print(finetuning_scheduler.__version__)"
-2. Read https://finetuning-scheduler.readthedocs.io/en/latest/llms.txt: how to choose an interface, the rules a schedule must follow, and an index of the docs.
+2. Read https://finetuning-scheduler.readthedocs.io/en/latest/llms.txt: how to run an experiment as stages, when phased fine-tuning or the Lightning callback fits better, the rules a schedule must follow, and an index of the docs.
 3. Look up each class and argument in the pages it links to instead of relying on memory.
 ```
 
