@@ -114,7 +114,8 @@ with the keys relative to the ``Transformer`` here:
 Each key selects modules by name, by a regular expression matched from the start of the module name, or by
 ``class:<name>``. A regular expression also matches every name it is a prefix of, so end it with ``$`` to select one
 module rather than its children as well. ``style`` is ``colwise``, ``rowwise``, ``sequence``, ``prepare_input``,
-``prepare_output``, ``prepare_input_output`` or ``expert_tp``, and the other options are that style's keyword arguments.
+``prepare_output``, ``prepare_input_output``, ``expert_tp`` or ``expert_parallel``, and the other options are that
+style's keyword arguments.
 A layout is ``replicate``, ``{shard: <dim>}`` or null, or a list of those with one per argument.
 
 ``expert_tp`` (:class:`~finetuning_scheduler.strategies.experts.ExpertTensorParallel`, no options) is for a
@@ -126,6 +127,14 @@ whole. Key it with ``$``, since an experts module has children:
 .. code-block:: yaml
 
     'model\.layers\.\d+\.mlp\.experts$': {style: expert_tp}
+
+``expert_parallel`` (:class:`~finetuning_scheduler.strategies.experts.ExpertParallel`, no options) splits the same
+module along the expert dimension instead: each rank holds whole experts, and each routed token is computed once, by the
+rank holding its expert. The ranks share the tokens, so each takes its own slice of them, sends each (token, expert) pair
+to the expert's rank with an all-to-all, and gathers the weighted results back, so the module's output is whole. It
+reads the forward's ``hidden_states``, ``top_k_index`` and ``top_k_weights`` (the names transformers' experts modules
+use) and the module's ``num_experts``, splits every parameter of the module (biases included) along its first
+dimension, and refuses a module whose experts the ranks do not divide. Key it the same way, ``{style: expert_parallel}``.
 
 An entry's ``loss_parallel`` options override its others when ``parallelize_model`` is called with
 ``loss_parallel=True``. Above, the output layer then keeps its logits sharded over the vocabulary, for the

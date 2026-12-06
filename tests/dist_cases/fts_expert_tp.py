@@ -31,11 +31,16 @@ from finetuning_scheduler import TorchInterface, TuningScheduler
 from finetuning_scheduler.core.checkpoint import BestCheckpoint
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 from finetuning_scheduler.strategies.experts import ExpertTensorParallel
-from finetuning_scheduler.strategies.plan import parallelize_model
+from finetuning_scheduler.strategies.plan import parallelize_model, shard_model
 
 EXPERTS, HIDDEN, INTERMEDIATE, TOKENS, TOP_K = 4, 16, 16, 10, 2
 VOCAB, SEQ = 64, 8
 PLAN = {r"experts$": {"style": "expert_tp"}}
+
+
+def _plan(style: str) -> dict:
+    return {r"experts$": {"style": style}}
+
 LAYOUTS = list(itertools.product((True, False), (False, True)))  # (concatenated, transposed)
 SCHEDULE = {
     0: {"params": [r"output.weight", r"norm.*"], "max_transition_epoch": 1},
@@ -52,18 +57,21 @@ class ToyExperts(nn.Module):
     """Experts stored as transformers stores them, with the layout flags its experts decorator sets."""
 
     def __init__(self, concatenated: bool = True, transposed: bool = False, intermediate: int = INTERMEDIATE,
-                 seed: int = 0, **flags: bool) -> None:
+                 seed: int = 0, experts: int = EXPERTS, biases: bool = False, **flags: bool) -> None:
         super().__init__()
-        self.has_gate, self.has_bias, self.is_concatenated, self.is_transposed = True, False, concatenated, transposed
+        self.has_gate, self.has_bias, self.is_concatenated, self.is_transposed = True, biases, concatenated, transposed
         for flag, value in flags.items():
             setattr(self, flag, value)
-        self.num_experts = EXPERTS  # read by transformers' `grouped_mm` kernel
+        self.num_experts = experts  # read by the forward, and by transformers' `grouped_mm` kernel
         self.act_fn = nn.SiLU()  # a child, as transformers' experts modules have
         gen = torch.Generator().manual_seed(seed)
         gate_up = (HIDDEN, 2 * intermediate) if transposed else (2 * intermediate, HIDDEN)
         down = (intermediate, HIDDEN) if transposed else (HIDDEN, intermediate)
-        self.gate_up_proj = nn.Parameter(torch.randn(EXPERTS, *gate_up, generator=gen) / HIDDEN**0.5)
-        self.down_proj = nn.Parameter(torch.randn(EXPERTS, *down, generator=gen) / intermediate**0.5)
+        self.gate_up_proj = nn.Parameter(torch.randn(experts, *gate_up, generator=gen) / HIDDEN**0.5)
+        self.down_proj = nn.Parameter(torch.randn(experts, *down, generator=gen) / intermediate**0.5)
+        if biases:  # one bias row per expert, as transformers stores them
+            self.gate_up_proj_bias = nn.Parameter(torch.randn(experts, 2 * intermediate, generator=gen) / 10)
+            self.down_proj_bias = nn.Parameter(torch.randn(experts, HIDDEN, generator=gen) / 10)
 
     def _apply_gate(self, gate_up: torch.Tensor) -> torch.Tensor:
         gate, up = gate_up.chunk(2, dim=-1) if self.is_concatenated else (gate_up[..., ::2], gate_up[..., 1::2])
@@ -72,11 +80,14 @@ class ToyExperts(nn.Module):
     def forward(self, hidden_states: torch.Tensor, top_k_index: torch.Tensor,
                 top_k_weights: torch.Tensor) -> torch.Tensor:
         out = torch.zeros_like(hidden_states)
-        for expert in range(EXPERTS):
+        biased = self.has_bias and hasattr(self, "down_proj_bias")
+        for expert in range(self.num_experts):
             token, slot = torch.where(top_k_index == expert)
             gate_up, down = self.gate_up_proj[expert], self.down_proj[expert]
-            h = self._apply_gate(hidden_states[token] @ (gate_up if self.is_transposed else gate_up.T))
+            h = hidden_states[token] @ (gate_up if self.is_transposed else gate_up.T)
+            h = self._apply_gate(h + self.gate_up_proj_bias[expert] if biased else h)
             h = h @ (down if self.is_transposed else down.T)
+            h = h + self.down_proj_bias[expert] if biased else h
             out = out.index_add(0, token, h * top_k_weights[token, slot, None])
         return out
 
@@ -145,13 +156,16 @@ def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
     return float((a - b).abs().max() / b.abs().max())
 
 
-def layouts(ctx, swap_layout: bool = False) -> dict:
+def layouts(ctx, swap_layout: bool = False, style: str = "expert_tp", biases: bool = False,
+            roll_weights: bool = False) -> dict:
     """Per layout: the split module's output, its inputs' gradients and its weights' whole gradients, each as its
     largest distance from the whole module's relative to the whole module's largest magnitude; whether each split
     weight's ``full_tensor()`` is the whole weight, and its placement.
 
-    ``swap_layout`` is the positive control: the split reads the packed weight as though its layout were the other
-    one, which must move the output.
+    ``swap_layout`` is ``expert_tp``'s positive control: the split reads the packed weight as though its layout were
+    the other one, which must move the output. ``roll_weights`` is ``expert_parallel``'s: the split run pairs each
+    token's routing weights with the wrong slots, the error a dispatch that returned results out of order would make,
+    which must move the output too. ``biases`` gives every expert a bias row (``expert_parallel`` only).
     """
     record, check = {}, ExpertTensorParallel.check
     if swap_layout:
@@ -159,15 +173,16 @@ def layouts(ctx, swap_layout: bool = False) -> dict:
                                                              not check(self, *a, **k)[2])
     try:
         for concatenated, transposed in LAYOUTS:
-            placed = Holder(ToyExperts(concatenated, transposed)).to(ctx.device)
-            whole = Holder(ToyExperts(concatenated, transposed)).to(ctx.device)
-            parallelize_model(placed, ctx.mesh(), PLAN)
+            placed = Holder(ToyExperts(concatenated, transposed, biases=biases)).to(ctx.device)
+            whole = Holder(ToyExperts(concatenated, transposed, biases=biases)).to(ctx.device)
+            parallelize_model(placed, ctx.mesh(), _plan(style))
             exact = {n: bool(torch.equal(_full(p).detach(), dict(whole.experts.named_parameters())[n].detach()))
                      for n, p in placed.experts.named_parameters()}
             placements = {n: repr(p.placements[0]) for n, p in placed.experts.named_parameters()
                           if isinstance(p, DTensor)}
             routed = _routed()
-            split, ref = _run(placed, routed, ctx.device), _run(whole, routed, ctx.device)
+            moved = (*routed[:2], routed[2].roll(1, dims=-1), routed[3]) if roll_weights else routed
+            split, ref = _run(placed, moved, ctx.device), _run(whole, routed, ctx.device)
             record[_layout_name(concatenated, transposed)] = {
                 "rel": {n: _rel(v, ref[n]) for n, v in split.items()}, "exact": exact, "placements": placements}
     finally:
@@ -199,11 +214,11 @@ def source_rank(ctx) -> dict:
     return out
 
 
-def meta(ctx) -> dict:
+def meta(ctx, style: str = "expert_tp") -> dict:
     """A module on the meta device is split without communication, each rank's slices of the declared shapes."""
     with torch.device("meta"):
         holder = Holder(ToyExperts())
-    parallelize_model(holder, ctx.mesh(), PLAN)
+    parallelize_model(holder, ctx.mesh(), _plan(style))
     return {n: (tuple(p.shape), tuple(p.to_local().shape), p.device.type)
             for n, p in holder.experts.named_parameters()}
 
@@ -237,7 +252,7 @@ def refusals(ctx) -> dict:
     return out
 
 
-def kernels(ctx) -> dict:
+def kernels(ctx, style: str = "expert_tp") -> dict:
     """Transformers' own experts decorator and kernels, where the installed release has them: the module's eager
     forward and ``grouped_mm``, split and whole, per layout."""
     try:
@@ -256,7 +271,7 @@ def kernels(ctx) -> dict:
 
         config = SimpleNamespace(_experts_implementation=kernel)
         placed, whole = Holder(Experts(config)).to(ctx.device), Holder(Experts(config)).to(ctx.device)
-        parallelize_model(placed, ctx.mesh(), PLAN)
+        parallelize_model(placed, ctx.mesh(), _plan(style))
         routed = _routed()
         try:
             split, ref = _run(placed, routed, ctx.device), _run(whole, routed, ctx.device)
@@ -302,14 +317,38 @@ def _train(fts: TuningScheduler, model: nn.Module, data: torch.Tensor, device: t
     return path
 
 
-def _planned_moe(ctx, seed: int, concatenated: bool, transposed: bool) -> nn.Module:
-    return parallelize_model(ToyMoE(seed, concatenated, transposed).to(ctx.device), ctx.mesh(), PLAN)
+def _planned_moe(ctx, seed: int, concatenated: bool, transposed: bool, style: str = "expert_tp") -> nn.Module:
+    return parallelize_model(ToyMoE(seed, concatenated, transposed).to(ctx.device), ctx.mesh(), _plan(style))
+
+
+def with_data_parallelism(ctx, style: str) -> dict[str, int]:
+    """Compare both mesh axes against the same model trained on the combined batch."""
+    mesh = ctx.mesh((2, 2), ("data_parallel", "experts"))
+    model = ToyMoE(seed=112).to(ctx.device)
+    reference = ToyMoE(seed=112).to(ctx.device)
+    parallelize_model(model, mesh["experts"], _plan(style))
+    shard_model(model, mesh["data_parallel"], {"experts": {}})
+    shards = {name: param.numel() // param.to_local().numel() for name, param in model.experts.named_parameters()}
+
+    # Distinct inputs on each replica make the expected gradients depend on the data-parallel reduction.
+    tokens = torch.tensor([[[1, 2, 3], [3, 4, 5]], [[6, 7, 8], [8, 9, 10]]], device=ctx.device)
+    replica = mesh.get_local_rank("data_parallel")
+    actual = model(tokens[replica])
+    expected = reference(tokens.flatten(0, 1)).unflatten(0, tokens.shape[:2])
+    torch.testing.assert_close(actual, expected[replica])
+    actual.square().mean().backward()
+    expected.square().mean().backward()
+    for name, param in model.named_parameters():
+        torch.testing.assert_close(_full(param.grad), reference.get_parameter(name).grad,
+                                   msg=lambda failure: f"{name}: {failure}")
+    return shards
 
 
 def scheduled(ctx, concatenated: bool = True, transposed: bool = False, epochs: int = 3, steps: int = 2,
-              batch: int = 4, seed: int = 7, ckpt_dir: str | None = None, val: list | None = None) -> dict:
+              batch: int = 4, seed: int = 7, ckpt_dir: str | None = None, val: list | None = None,
+              style: str = "expert_tp") -> dict:
     """The toy model with its experts split, trained through the schedule; each rank sees the whole batch."""
-    model = _planned_moe(ctx, seed, concatenated, transposed)
+    model = _planned_moe(ctx, seed, concatenated, transposed, style)
     fts, losses = _tuning_scheduler(model, ckpt_dir), []
     path = _train(fts, model, _data(epochs, steps, batch, seed), ctx.device, epochs, val, losses=losses)
     return {"path": path, "params": _params(model), "restored": fts.restored_count, "losses": losses,
@@ -326,15 +365,16 @@ def reference(concatenated: bool = True, transposed: bool = False, epochs: int =
 
 
 def scheduled_resume(ctx, ckpt_dir: str, concatenated: bool = True, transposed: bool = False, epochs: int = 3,
-                     split: int = 2, steps: int = 2, batch: int = 4, seed: int = 7, val: list | None = None) -> dict:
+                     split: int = 2, steps: int = 2, batch: int = 4, seed: int = 7, val: list | None = None,
+                     style: str = "expert_tp") -> dict:
     """Train ``split`` epochs, save through DCP, load into a fresh split model and tuning scheduler, and finish."""
     data = _data(epochs, steps, batch, seed)
-    first_model = _planned_moe(ctx, seed, concatenated, transposed)
+    first_model = _planned_moe(ctx, seed, concatenated, transposed, style)
     first = _tuning_scheduler(first_model, os.path.join(ckpt_dir, "best"))
     path = _train(first, first_model, data, ctx.device, split, val)
     saved = first.save(os.path.join(ckpt_dir, "resume"))
     saved_params = _params(first_model)
-    model = _planned_moe(ctx, seed + 100, concatenated, transposed)  # different initial weights: the load overwrites
+    model = _planned_moe(ctx, seed + 100, concatenated, transposed, style)  # other weights: the load overwrites
     fts = _tuning_scheduler(model, os.path.join(ckpt_dir, "best"))
     fts.load(saved)
     path = _train(fts, model, data, ctx.device, epochs, val, path=path)
@@ -351,3 +391,71 @@ def load_whole(path: str, concatenated: bool = True, transposed: bool = False) -
     dcp.load(state, checkpoint_id=path)
     model.load_state_dict(state["model"])
     return _params(model)
+
+
+class NoIndexExperts(ToyExperts):
+    """A forward that takes the experts' indices by another name."""
+
+    def forward(self, hidden_states: torch.Tensor, index: torch.Tensor,  # type: ignore[override]
+                top_k_weights: torch.Tensor) -> torch.Tensor:
+        return super().forward(hidden_states, index, top_k_weights)
+
+
+class SharedScaleExperts(ToyExperts):
+    """A parameter shared by every expert, which a split along the expert dimension cannot hold."""
+
+    def __init__(self, **kw: object) -> None:
+        super().__init__(**kw)  # type: ignore[arg-type]
+        self.scale = nn.Parameter(torch.ones(HIDDEN))
+
+
+def routing_edges(ctx) -> dict:
+    """``expert_parallel`` where the exchange is uneven: every token routed to the first rank's experts (the other
+    rank receives none), and a single token (the first rank holds no rows).
+
+    Per case, the split module's distance from the whole module (output, inputs' and weights' gradients), and whether
+    each expert no token reached has a zero gradient, split and whole.
+    """
+    record = {}
+    local = EXPERTS // ctx.world_size
+    hidden, index, weights, probe = _routed()
+    cases = {"one_rank_experts": (hidden, index % local, weights, probe),
+             "one_token": (hidden[:1], index[:1], weights[:1], probe[:1])}
+    for name, routed in cases.items():
+        placed = Holder(ToyExperts(biases=True)).to(ctx.device)
+        whole = Holder(ToyExperts(biases=True)).to(ctx.device)
+        parallelize_model(placed, ctx.mesh(), _plan("expert_parallel"))
+        split, ref = _run(placed, routed, ctx.device), _run(whole, routed, ctx.device)
+        unused = sorted(set(range(EXPERTS)) - set(routed[1].flatten().tolist()))
+        record[name] = {
+            "rel": {n: _rel(v, ref[n]) if ref[n].abs().max() > 0 else float((v - ref[n]).abs().max())
+                    for n, v in split.items()},
+            "unused": unused,
+            "unused_zero": all(float(split["down_proj.grad"][e].abs().max()) == 0.0
+                               and float(ref["down_proj.grad"][e].abs().max()) == 0.0 for e in unused),
+        }
+    return record
+
+
+def ep_refusals(ctx) -> dict:
+    """What ``expert_parallel`` refuses, by name, and that a refusal leaves the model as it was."""
+    plan = _plan("expert_parallel")
+
+    def holder(cls=ToyExperts, **kw) -> Holder:
+        return Holder(cls(**kw)).to(ctx.device)
+
+    none = holder()
+    none.experts.num_experts = None
+    out = {
+        "not_experts": _refused(ctx, holder(), {"router": {"style": "expert_parallel"}}),
+        "children": _refused(ctx, holder(), {r"experts.*": {"style": "expert_parallel"}}),
+        "inputs": _refused(ctx, holder(NoIndexExperts), plan),
+        "num_experts": _refused(ctx, none, plan),
+        "shared": _refused(ctx, holder(SharedScaleExperts), plan),
+        "indivisible": _refused(ctx, holder(experts=EXPERTS - 1), plan),
+        "option": _refused(ctx, holder(), {r"experts$": {"style": "expert_parallel", "use_local_output": False}}),
+    }
+    mixed = holder(SharedScaleExperts)
+    out["mixed"] = _refused(ctx, mixed, {"router": {"style": "colwise"}, **plan})
+    out["untouched"] = not any(isinstance(p, DTensor) for p in mixed.parameters())
+    return out
