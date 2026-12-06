@@ -284,6 +284,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 - Lightning will become an optional dependency, no earlier than 2.17. The first `FinetuningScheduler` constructed in a process issues a one-time `FutureWarning` naming the `finetuning-scheduler[lightning]` extra; the versioning policy now states when moving a dependency behind an extra is a packaging change rather than an API change [#51](https://github.com/speediedan/finetuning-scheduler/issues/51).
 
+### Known Issues
+
+- On AMD RDNA4 GPUs (`gfx1201`, such as the Radeon AI PRO R9700), the stock PyTorch 2.15.0 wheels for ROCm 10.0 can fail with a GPU memory fault (`hipErrorIllegalAddress` or `HSA_STATUS_ERROR_MEMORY_FAULT`), seen in `bf16` forward and backward passes. The cause is in ROCm's hipBLASLt, not in Fine-Tuning Scheduler: a matrix multiply kernel can read past the end of an operand, which faults only when the memory after it is unmapped, so whether a run is affected depends on its shapes and allocations. It is fixed upstream ([ROCm/rocm-libraries#8909](https://github.com/ROCm/rocm-libraries/pull/8909)) in the ROCm 10.1 libraries. CUDA is not affected.
+
 ## [2.14.1] - 2026-10-09
 
 ### Added
