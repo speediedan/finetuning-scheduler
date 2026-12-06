@@ -31,7 +31,7 @@ from finetuning_scheduler import TorchInterface, TuningScheduler
 from finetuning_scheduler.core.checkpoint import BestCheckpoint
 from finetuning_scheduler.core.exceptions import FTSConfigurationError
 from finetuning_scheduler.strategies.experts import ExpertTensorParallel
-from finetuning_scheduler.strategies.plan import parallelize_model
+from finetuning_scheduler.strategies.plan import parallelize_model, shard_model
 
 EXPERTS, HIDDEN, INTERMEDIATE, TOKENS, TOP_K = 4, 16, 16, 10, 2
 VOCAB, SEQ = 64, 8
@@ -319,6 +319,29 @@ def _train(fts: TuningScheduler, model: nn.Module, data: torch.Tensor, device: t
 
 def _planned_moe(ctx, seed: int, concatenated: bool, transposed: bool, style: str = "expert_tp") -> nn.Module:
     return parallelize_model(ToyMoE(seed, concatenated, transposed).to(ctx.device), ctx.mesh(), _plan(style))
+
+
+def with_data_parallelism(ctx, style: str) -> dict[str, int]:
+    """Compare both mesh axes against the same model trained on the combined batch."""
+    mesh = ctx.mesh((2, 2), ("data_parallel", "experts"))
+    model = ToyMoE(seed=112).to(ctx.device)
+    reference = ToyMoE(seed=112).to(ctx.device)
+    parallelize_model(model, mesh["experts"], _plan(style))
+    shard_model(model, mesh["data_parallel"], {"experts": {}})
+    shards = {name: param.numel() // param.to_local().numel() for name, param in model.experts.named_parameters()}
+
+    # Distinct inputs on each replica make the expected gradients depend on the data-parallel reduction.
+    tokens = torch.tensor([[[1, 2, 3], [3, 4, 5]], [[6, 7, 8], [8, 9, 10]]], device=ctx.device)
+    replica = mesh.get_local_rank("data_parallel")
+    actual = model(tokens[replica])
+    expected = reference(tokens.flatten(0, 1)).unflatten(0, tokens.shape[:2])
+    torch.testing.assert_close(actual, expected[replica])
+    actual.square().mean().backward()
+    expected.square().mean().backward()
+    for name, param in model.named_parameters():
+        torch.testing.assert_close(_full(param.grad), reference.get_parameter(name).grad,
+                                   msg=lambda failure: f"{name}: {failure}")
+    return shards
 
 
 def scheduled(ctx, concatenated: bool = True, transposed: bool = False, epochs: int = 3, steps: int = 2,
