@@ -29,5 +29,5 @@ jobs:
       jobClass: ci-proof
       scope: ${{ parameters.scope }}
       images:
-        nvidia: "speediedan/finetuning-scheduler:py3.13-pt2.15.0-pl2.6-azpl-init@sha256:b736deaecaa51b3a9de03186c8d81db050bc649a2d474d29cd9a216e61e2e3cb"
-        amd: "speediedan/finetuning-scheduler:py3.13-pt2.15.0-pl2.6-rocm10.0-azpl-init@sha256:07bc4bb6f937e801b3289dfd5f83ae36dda3bdc5a56006f7e092e19143188b17"
+        nvidia: "speediedan/finetuning-scheduler:py3.13-pt2.16.0-pl2.6-azpl-init@sha256:413bbdcd55e132b0a64c10d3fda1dfb791e86a5d43306c762bbd93faa9834f22"
+        amd: "speediedan/finetuning-scheduler:py3.13-pt2.16.0-pl2.6-rocm10.1-azpl-init@sha256:e788f524e74de8564146ce074b088262f6e7f558ed36a505b3458cdf85710f4e"
