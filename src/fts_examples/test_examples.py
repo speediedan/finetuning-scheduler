@@ -47,6 +47,12 @@ def no_hub_kernels(monkeypatch):
     monkeypatch.setenv("USE_HUB_KERNELS", "NO")  # inherited by the notebooks' kernels and the examples' subprocesses
 
 
+@pytest.fixture(autouse=True)
+def no_rocprofiler_queue_interposition(monkeypatch):
+    """With ROCm 10.1, the PyTorch profiler can stall a GPU queue for good (#264)."""
+    monkeypatch.setenv("ROCPROFILER_QUEUE_INTERPOSITION", "0")  # the profiler records the same kernels without it
+
+
 ARGS_DEFAULT = (
     "--trainer.default_root_dir %(tmpdir)s "
     "--trainer.max_epochs 1 "
