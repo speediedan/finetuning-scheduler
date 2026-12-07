@@ -50,9 +50,10 @@ coverage:
 #
 # GPU coverage is uploaded by the Azure pipeline, which runs less often than the GitHub Actions CPU
 # matrix and skips commits that touch none of its trigger paths. Without carryforward, any branch HEAD
-# that lacks a GPU upload has no `gpu` flag data at all -- which makes the README's
-# `badge.svg?flag=gpu` render "unknown" and drops the branch total to CPU-only coverage. Carryforward
-# reuses the most recent report for a flag when the current commit has no upload for it.
+# that lacks a GPU upload has no `gpu` flag data at all, which drops the branch total (the README's badge)
+# to CPU-only coverage. Carryforward reuses the most recent report for a flag when the current commit has
+# no upload for it. The README's badge is not flag-filtered: the GPU jobs run only the tests that need a
+# GPU, so the `gpu` flag alone covers a part of the code.
 #
 # https://docs.codecov.com/docs/carryforward-flags
 flags:
