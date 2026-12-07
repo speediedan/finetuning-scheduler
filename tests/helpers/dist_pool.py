@@ -42,7 +42,7 @@ from collections.abc import Callable
 
 import pytest
 
-from tests.dist_cases._worker import worker_main
+from tests.dist_cases._worker import SETTLE, worker_main
 
 _CASE_PACKAGE = "tests.dist_cases"
 _FAILED = ("error", "violation", "init_error", "died", "timeout")
@@ -137,6 +137,7 @@ class DistPool:
         for requests in self._requests:
             requests.put((ref, kwargs, seed))
         replies = self._collect(time.monotonic() + (timeout or self.case_timeout))
+        self._check_leaks(replies)
         ranks = [replies[rank][2] for rank in range(self.world_size)]
         self.stats.append({"case": ref, "wall_s": time.perf_counter() - start, "ranks": ranks})
         kinds = {kind for kind, *_ in replies.values()}
@@ -150,6 +151,20 @@ class DistPool:
         if "skip" in kinds:
             pytest.fail(f"{ref}: the ranks disagreed about skipping:\n{_report(replies)}", pytrace=False)
         return [replies[rank][1] for rank in range(self.world_size)]
+
+    def _check_leaks(self, replies: dict[int, tuple]) -> None:
+        """Turn the reply of each rank that leaked device memory into a violation, once the group has settled."""
+        leaked = {rank: stats.get("leaked_bytes", 0) for rank, (_, _, stats) in replies.items()}
+        if not any(leaked.values()) or any(kind in _FAILED for kind, *_ in replies.values()):
+            return  # after a failure the ranks may not be in step, and the pool is respawned anyway
+        for requests in self._requests:
+            requests.put(SETTLE)
+        for rank, (kind, left, stats) in self._collect(time.monotonic() + self.case_timeout).items():
+            if kind != "ok":
+                replies[rank] = (kind, left, stats)
+            elif left:
+                message = f"{left} bytes of device memory still allocated after the case"
+                replies[rank] = ("violation", message, replies[rank][2])
 
     def pids(self) -> list[int | None]:
         return [proc.pid for proc in self._procs]
