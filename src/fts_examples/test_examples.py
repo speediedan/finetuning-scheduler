@@ -39,6 +39,14 @@ def offline_venngram_registry(tmp_path_factory):
     return use_offline_registry(tmp_path_factory.mktemp("venngram_registry"))
 
 
+@pytest.fixture(autouse=True)
+def no_hub_kernels(monkeypatch):
+    """Transformers otherwise replaces layers with kernels from the Hub, which it asks for again as a model
+    switches between training and evaluation, so one failed request (a rate limit, a gateway timeout) fails the
+    example."""
+    monkeypatch.setenv("USE_HUB_KERNELS", "NO")  # inherited by the notebooks' kernels and the examples' subprocesses
+
+
 ARGS_DEFAULT = (
     "--trainer.default_root_dir %(tmpdir)s "
     "--trainer.max_epochs 1 "
