@@ -30,7 +30,7 @@ EVIDENCE = pe.EvidenceConfig.load(Path(__file__).resolve().parents[1] / "pyproje
 
 REVISION = "0" * 40
 IMAGES = {"nvidia": "fts:cuda@sha256:" + "a" * 64, "amd": "fts:rocm@sha256:" + "b" * 64}
-TORCH = {"nvidia": "2.15.0+cu132", "amd": "2.15.0+rocm10.0"}
+TORCH = {"nvidia": "2.16.0+cu132", "amd": "2.16.0+rocm10.1"}
 NODES = [f"tests/test_x.py::test_{i}" for i in range(4)]
 COVERAGE_EXPORT = b'{"totals": {"covered_lines": 10}}'
 

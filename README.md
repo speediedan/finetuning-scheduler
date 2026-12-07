@@ -102,7 +102,7 @@ cd finetuning-scheduler
 ./scripts/build_fts_env.sh --repo-home=${PWD} --target-env-name=fts_latest --venv-dir=/path/to/.venvs
 
 # To configure PyTorch prerelease used by the build scripts, edit `requirements/ci/torch-pre.txt`:
-#   Line 1: torch version (e.g., 2.15.0 for test/RC or 2.16.0.dev20261007 for nightly)
+#   Line 1: torch version (e.g., 2.16.0 for test/RC or 2.17.0.dev20261201 for nightly)
 #   Line 2: CUDA target (e.g., cu132) — CI uses cpu
 #   Line 3: channel type: "test" or "nightly"
 
@@ -135,7 +135,7 @@ cd finetuning-scheduler
 
 # Step 1: Install a PyTorch prerelease (adjust version and CUDA target as needed; see configuration in requirements/ci/torch-pre.txt)
 # Example (test/RC channel):
-uv pip install --prerelease=if-necessary-or-explicit torch==2.15.0 --index-url https://download.pytorch.org/whl/test/cu132
+uv pip install --prerelease=if-necessary-or-explicit torch==2.16.0 --index-url https://download.pytorch.org/whl/test/cu132
 
 # Step 2: Install FTS with Lightning commit pin (torch already installed, will be skipped)
 export UV_OVERRIDE=${PWD}/requirements/ci/overrides.txt
@@ -147,7 +147,7 @@ The prerelease version is configured via `requirements/ci/torch-pre.txt`. The `l
 #### Install a specific FTS version from source using the standalone `pytorch-lightning` package:
 
 ```bash
-export FTS_VERSION=2.14.1
+export FTS_VERSION=2.15.0
 export PACKAGE_NAME=pytorch
 git clone -b v${FTS_VERSION} https://github.com/speediedan/finetuning-scheduler
 cd finetuning-scheduler
@@ -198,10 +198,10 @@ ______________________________________________________________________
 
 Now that the core Lightning package is `lightning` rather than `pytorch-lightning`, Fine-Tuning Scheduler (FTS) by default depends upon the `lightning` package rather than the standalone `pytorch-lightning`. If you would like to continue to use FTS with the standalone `pytorch-lightning` package instead, you can still do so as follows:
 
-Install a given FTS release (for example v2.14.1) using standalone `pytorch-lightning`:
+Install a given FTS release (for example v2.15.0) using standalone `pytorch-lightning`:
 
 ```bash
-export FTS_VERSION=2.14.1
+export FTS_VERSION=2.15.0
 export PACKAGE_NAME=pytorch
 wget https://github.com/speediedan/finetuning-scheduler/releases/download/v${FTS_VERSION}/finetuning_scheduler-${FTS_VERSION}.tar.gz
 uv pip install finetuning_scheduler-${FTS_VERSION}.tar.gz
@@ -263,17 +263,18 @@ See the [versioning documentation](https://finetuning-scheduler.readthedocs.io/e
 <details>
   <summary>Current build statuses for Fine-Tuning Scheduler </summary>
 
-| System / (PyTorch/Python ver) |                                                                                                       2.12.0/3.11                                                                                                        |                                                                                                             2.15.0/3.11, 2.15.0/3.13                                                                                                             |
+| System / (PyTorch/Python ver) |                                                                                                       2.13.0/3.11                                                                                                        |                                                                                                             2.16.0/3.11, 2.16.0/3.13                                                                                                             |
 | :---------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 |      Linux \[GPUs\*\*\]       |                                                                                                            -                                                                                                             | [![Build Status](https://dev.azure.com//speediedan/finetuning-scheduler/_apis/build/status/Multi-GPU%20&%20Example%20Tests?branchName=main)](https://dev.azure.com/speediedan/finetuning-scheduler/_build/latest?definitionId=1&branchName=main) |
 |     Linux (Ubuntu 22.04)      | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
 |          macOS (15)           | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
 |        Windows (2022)         | [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml) |             [![Test](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml/badge.svg?branch=main&event=push)](https://github.com/speediedan/finetuning-scheduler/actions/workflows/ci_test-full.yml)             |
 
-- The left column is the **oldest** supported PyTorch version, the right column the **latest** tested. PyTorch `2.12.0` is only exercised with Python `3.11`; the latest is exercised with both `3.11` and `3.13`.
+- The left column is the **oldest** supported PyTorch version, the right column the **latest** tested. PyTorch `2.13.0` is only exercised with Python `3.11`; the latest is exercised with both `3.11` and `3.13`.
+- The `main` branch tracks the **PyTorch 2.16 release candidates** (the `test` channel), so the latest column is currently an RC rather than a published release. Released FTS versions always pin a stable PyTorch.
 - The supported PyTorch, Python and Lightning versions of each FTS release are in the [compatibility table](https://finetuning-scheduler.readthedocs.io/en/stable/versioning.html).
 - All GitHub Actions legs above are **CPU-only** (no CUDA).
-- \*\* Multi-GPU tests run on Azure Pipelines against **PyTorch `2.15.0` / CUDA `13.2` (toolkit `13.2.1`) / Python `3.13`**, on one RTX 4090 and one RTX 2070 SUPER.
+- \*\* Multi-GPU tests run on Azure Pipelines against **PyTorch `2.16.0` (RC) / CUDA `13.2` (toolkit `13.2.1`) / Python `3.13`**, on one RTX 4090 and one RTX 2070 SUPER.
 
 </details>
 

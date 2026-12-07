@@ -72,7 +72,7 @@ environment variable. This is handled automatically by the build scripts and CI 
 
 To configure the PyTorch prerelease the build scripts use, edit ``requirements/ci/torch-pre.txt``:
 
-- line 1: the torch version (for example ``2.15.0`` for test/RC or ``2.16.0.dev20261007`` for nightly);
+- line 1: the torch version (for example ``2.16.0`` for test/RC or ``2.17.0.dev20261201`` for nightly);
 - line 2: the CUDA target (for example ``cu132``; CI uses ``cpu``);
 - line 3: the channel, ``test`` or ``nightly``.
 
@@ -98,7 +98,7 @@ When using a PyTorch prerelease (nightly or test), use a two-step installation a
 
     # Step 1: Install a PyTorch prerelease (adjust version and CUDA target as needed; see configuration in requirements/ci/torch-pre.txt)
     # Example (nightly):
-    uv pip install --prerelease=allow torch==2.15.0 --index-url https://download.pytorch.org/whl/test/cu132
+    uv pip install --prerelease=allow torch==2.16.0 --index-url https://download.pytorch.org/whl/test/cu132
 
     # Step 2: Install FTS with Lightning commit pin (torch already installed, will be skipped)
     export UV_OVERRIDE=${PWD}/requirements/ci/overrides.txt
