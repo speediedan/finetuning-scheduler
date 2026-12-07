@@ -1,7 +1,7 @@
 # Fine-Tuning Scheduler's venngram support record: what a schedule's address books may ask of it. Read by
 # `finetuning_scheduler.core.compile.support_record()`; published beside exported books so they can be checked with
 # `python -m venngram.conformance <location> --support <this record>` without Fine-Tuning Scheduler installed.
-schema_version: 9
+schema_version: 10
 kind: support_record
 name: finetuning-scheduler
 description: >-

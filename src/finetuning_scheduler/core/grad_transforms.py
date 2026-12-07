@@ -241,8 +241,9 @@ class Project(_Span):
 @dataclass(frozen=True, eq=False)
 class Reject(_Span):
     """Remove ``fraction`` of the gradient's component in the span of ``directions`` along its ``dim`` axis: with
-    ``fraction`` :math:`a` and the projection :math:`P` onto the span, :math:`G - aPG` (:math:`a = 1` trains
-    orthogonally to the span; above 1 over-rejects).
+    ``fraction`` :math:`a` and the projection :math:`P` onto the span, :math:`G - aPG` (:math:`a = 1` leaves the
+    gradient orthogonal to the span; above 1 over-rejects). The optimizer's step is orthogonal to it too only when the
+    optimizer neither rescales elements, as Adam does, nor decays weights.
 
     ``directions`` is a vector with one entry per index along ``dim``, or a matrix of such vectors, one per column. The
     gradient's ``units`` are not used: a rejection acts on the whole tensor.
