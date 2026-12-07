@@ -52,12 +52,12 @@ maybe_build(){
 build_eval(){
 	# latest PyTorch image supported by release
 	# see CUDA_ARCHES_FULL_VERSION for the full version of the pytorch-provided toolkit
-	declare -A iv=(["cuda"]="13.2.1" ["python"]="3.13" ["pytorch"]="2.15.0" ["lightning"]="2.6" ["cust_build"]="1")
+	declare -A iv=(["cuda"]="13.2.1" ["python"]="3.13" ["pytorch"]="2.16.0" ["lightning"]="2.6" ["cust_build"]="1")
 	export latest_pt="base-cu${iv["cuda"]}-py${iv["python"]}-pt${iv["pytorch"]}-pl${iv["lightning"]}"
 	export latest_azpl="py${iv["python"]}-pt${iv["pytorch"]}-pl${iv["lightning"]}-azpl-init"
 	maybe_build iv "${latest_pt}" "${latest_azpl}"
 	# the AMD agent's images: the same Python, PyTorch and Lightning, with PyTorch's own ROCm wheel (dockers/base-rocm)
-	declare -A rv=(["rocm"]="10.0" ["python"]="${iv["python"]}" ["pytorch"]="${iv["pytorch"]}" ["lightning"]="${iv["lightning"]}" ["channel"]="")
+	declare -A rv=(["rocm"]="10.1" ["python"]="${iv["python"]}" ["pytorch"]="${iv["pytorch"]}" ["lightning"]="${iv["lightning"]}" ["channel"]="test")
 	export latest_rocm_pt="base-rocm${rv["rocm"]}-py${rv["python"]}-pt${rv["pytorch"]}-pl${rv["lightning"]}"
 	export latest_rocm_azpl="py${rv["python"]}-pt${rv["pytorch"]}-pl${rv["lightning"]}-rocm${rv["rocm"]}-azpl-init"
 	if [[ $build_new -ne 0 && $build_rocm -ne 0 ]]; then
