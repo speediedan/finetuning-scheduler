@@ -4,7 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
-## [2.15.0] - 2026-XX-XX
+## [2.16.0] - 2026-XX-XX
+
+### Changed
+
+- The minimum supported PyTorch version is `2.13.0`, the oldest of the latest four minor releases once PyTorch 2.16 is out.
+
+- Development and CI follow the PyTorch 2.16 release candidates (the `test` channel) until 2.16.0 is published. The CI images are built for CUDA `13.2` and ROCm `10.1`, and the CI lockfiles are regenerated. ROCm `10.1` fixes the `gfx1201` memory fault in the 2.15.0 Known Issues.
+
+### Known Issues
+
+- With ROCm `10.1`, a run that uses the PyTorch profiler can hang, because of a fault in ROCm's `rocprofiler-sdk`. Set `ROCPROFILER_QUEUE_INTERPOSITION=0` before starting Python to avoid it ([#264](https://github.com/speediedan/finetuning-scheduler/issues/264)).
+
+## [2.15.0] - 2026-12-06
 
 ### Upgrading from 2.14
 

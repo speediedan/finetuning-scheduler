@@ -17,7 +17,8 @@ the pool's validity rules, so a case can neither inherit state from the one befo
 - a barrier, then the same seed on every rank;
 - ``os.environ`` and the global torch flags snapshotted before the case and restored after it;
 - ``torch._dynamo.reset()``, ``gc.collect()`` and (on CUDA) ``empty_cache()`` after it, then device memory must be
-  back at its baseline;
+  back at its baseline, if need be after the settling step that releases what the process group itself still holds
+  (see :func:`_settle`);
 - no process group may outlive the case, except those a mesh from :meth:`CaseContext.mesh` creates once for the
   pool's lifetime;
 - ``init_process_group`` and ``destroy_process_group`` raise, which proves the code under test never owns the group.
@@ -44,6 +45,7 @@ import torch.distributed as dist
 
 _REAL: dict[str, Callable] = {}  # the real init and destroy functions, which only the pool itself may call
 _CASES: dict[str, Callable] = {}
+SETTLE = "settle"  # the request, sent to every rank at once, that asks for _settle
 
 
 def _num_groups() -> int:
@@ -175,22 +177,44 @@ def _init(rank: int, world_size: int, backend: str, init_file: str, pg_timeout: 
     return ctx
 
 
-def _after_case(ctx: CaseContext) -> list[str]:
+def _leaked_bytes(ctx: CaseContext) -> int:
+    if ctx.device.type != "cuda":
+        return 0
+    torch.cuda.synchronize(ctx.device)
+    torch.cuda.empty_cache()
+    return max(0, torch.cuda.memory_allocated(ctx.device) - ctx.mem_baseline)
+
+
+def _settle(ctx: CaseContext, rounds: int = 3, interval: float = 1.25) -> int:
+    """Have the process group release the tensors of finished collectives; returns the bytes still allocated.
+
+    From torch 2.16, a collective whose ``Work`` is never waited on (DDP waits on the future of its first buckets)
+    keeps its tensors until a later collective starts on the same group, after the group's watchdog (which looks once a
+    second) has seen the first one finish. Waiting alone releases nothing. Every rank must therefore run this together,
+    so the parent asks for it, and only when no rank failed. Memory the case itself leaked is still there afterwards.
+    """
+    for _ in range(rounds):
+        time.sleep(interval)
+        dist.barrier()
+        leaked = _leaked_bytes(ctx)
+        anywhere = torch.tensor(leaked, device=ctx.device)
+        dist.all_reduce(anywhere, op=dist.ReduceOp.MAX)  # the ranks must agree on the number of rounds
+        if anywhere.item() == 0:
+            break
+    return leaked
+
+
+def _after_case(ctx: CaseContext) -> tuple[int, list[str]]:
     torch._dynamo.reset()
     gc.collect()
-    problems = []
-    if ctx.device.type == "cuda":
-        torch.cuda.synchronize(ctx.device)
-        torch.cuda.empty_cache()
-        if (leaked := torch.cuda.memory_allocated(ctx.device) - ctx.mem_baseline) > 0:
-            problems.append(f"{leaked} bytes of device memory still allocated after the case")
+    leaked, problems = _leaked_bytes(ctx), []
     if (grown := _num_groups() - ctx.pg_baseline) > 0:
         problems.append(f"{grown} process group(s) created by the case and not released")
     # With torch loaded a full collection scans about 330k objects (about 110 ms, nearly all of a case's overhead).
     # Freezing what survived it limits the next collection to what the next case creates. Everything frozen is live,
     # so the checks above have already seen it.
     gc.freeze()
-    return problems
+    return leaked, problems
 
 
 def _run_case(ctx: CaseContext, ref: str, kwargs: dict, seed: int) -> tuple[str, Any, dict]:
@@ -211,10 +235,12 @@ def _run_case(ctx: CaseContext, ref: str, kwargs: dict, seed: int) -> tuple[str,
     os.environ.clear()
     os.environ.update(env)
     _restore_flags(flags)
-    if (problems := _after_case(ctx)) and outcome != "error":
+    leaked, problems = _after_case(ctx)
+    if problems and outcome != "error":
         outcome, payload = "violation", "; ".join(problems)
     overhead = (case_start - start) + (time.perf_counter() - case_end)
-    return outcome, payload, {"case_s": case_end - case_start, "overhead_s": overhead, "peak_bytes": peak}
+    stats = {"case_s": case_end - case_start, "overhead_s": overhead, "peak_bytes": peak, "leaked_bytes": leaked}
+    return outcome, payload, stats
 
 
 def worker_main(
@@ -247,6 +273,9 @@ def worker_main(
             continue
         if msg is None:
             break
+        if msg == SETTLE:
+            responses.put((rank, "ok", _settle(ctx), {}))
+            continue
         responses.put((rank, *_run_case(ctx, *msg)))
     gc.unfreeze()  # let shutdown collect what the cases froze; bindings report frozen objects as leaks otherwise
     _REAL["destroy"]()

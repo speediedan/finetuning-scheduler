@@ -462,9 +462,8 @@ those are *expected* to disagree (see Phase 2, Core Version Files).
 
 ### Phase 2c: Verify the coverage badge actually renders (MANDATORY GATE)
 
-The README coverage badge is flag-filtered (`badge.svg?flag=gpu`) and fails **silently** — it renders the
-word "unknown" rather than erroring, so a broken badge can sit on the README indefinitely. Check it
-directly rather than trusting the rendered README:
+The README coverage badge shows the branch's total (no `?flag=`), and a badge fails **silently**: it renders a wrong
+number or the word "unknown" rather than erroring. Check it directly rather than trusting the rendered README:
 
 ```bash
 for f in gpu cpu pytest; do
@@ -479,8 +478,9 @@ curl -sS "https://codecov.io/gh/speediedan/finetuning-scheduler/branch/main/grap
 
 Repeat for the release branch, URL-encoding the slash: `branch/release%2F2.13.x`.
 
-**Expected:** every flag resolves to a percentage, and `gpu` is at or near the coverage the Azure
-pipeline reports (100% at the time of writing). **"unknown" for any flag is a failure.**
+**Expected:** the unfiltered total is at the coverage the last full run reported (100% at the time of writing), and every
+flag resolves to a percentage. The `gpu` flag alone reads well below the total (66% in the 2.15 cycle), because the GPU jobs
+run only the tests that need a GPU, so never point the README at it. **"unknown" for any flag is a failure.**
 
 Interpretation when something is wrong:
 

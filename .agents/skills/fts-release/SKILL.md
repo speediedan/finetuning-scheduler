@@ -83,10 +83,11 @@ matches fails at once). Its `release_eligibility` job must succeed and publish `
 `"eligible": true` for that head's revision; a green leg alone is not enough. Switch the AMD agent back once both legs
 have been assigned.
 
-**Coverage badges** for the branch must render percentages (URL-encode the slash):
+**Coverage badges** for the branch must render percentages (URL-encode the slash), and the unfiltered one, which the
+README and the PyPI page show, must read the total. PyPI text cannot be edited after publishing, so check it before the tag:
 
 ```bash
-for f in gpu cpu pytest; do curl -sS "https://codecov.io/gh/speediedan/finetuning-scheduler/branch/release%2FX.Y.x/graph/badge.svg?flag=$f" | grep -oE ">[a-z0-9%]+</text>" | tail -1; done
+for q in "" "?flag=gpu" "?flag=cpu" "?flag=pytest"; do curl -sS "https://codecov.io/gh/speediedan/finetuning-scheduler/branch/release%2FX.Y.x/graph/badge.svg$q" | grep -oE ">[a-z0-9%]+</text>" | tail -1; done
 ```
 
 Report readiness with: branch head SHA, CI results, coverage, build metadata, and the proposed release notes.

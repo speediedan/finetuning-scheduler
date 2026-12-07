@@ -24,10 +24,10 @@ ARG OS_VER=24.04
 
 FROM ubuntu:${OS_VER}
 
-# Names the wheel index (rocm10.0 for torch 2.15, read from download.pytorch.org/whl).
-ARG ROCM_VERSION=10.0
+# Names the wheel index (rocm10.1 for the torch 2.16 release candidates, read from download.pytorch.org/whl/test).
+ARG ROCM_VERSION=10.1
 ARG PYTHON_VERSION=3.13
-ARG PYTORCH_VERSION=2.15.0
+ARG PYTORCH_VERSION=2.16.0
 # "" for a released torch; "test" for a release candidate, whose wheels are published only on that index.
 ARG TORCH_CHANNEL=""
 ARG MKL_THREADING_LAYER=GNU

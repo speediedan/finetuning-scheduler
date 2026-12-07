@@ -69,6 +69,12 @@ def test_fsdp2_thaw_schedule_matches_single_process(pool):
 
 
 @_NCCL
+def test_memory_the_process_group_holds_is_not_a_leak(nccl_pool):
+    # from torch 2.16 the group keeps the reduced tensor until its next collective, which the pool issues before judging
+    assert nccl_pool.run(hygiene.reduce_without_waiting) == [256.0, 256.0]
+
+
+@_NCCL
 def test_leaked_device_memory_is_a_violation(nccl_pool):
     with pytest.raises(pytest.fail.Exception, match="bytes of device memory still allocated"):
         nccl_pool.run(hygiene.leak_device_memory)

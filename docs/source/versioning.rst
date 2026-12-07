@@ -28,7 +28,7 @@ PyTorch Compatibility Policy
 
 Fine-Tuning Scheduler strives to officially support **at least the latest 4 PyTorch minor releases**. This provides a balance between API stability and the ability to leverage new PyTorch features while reducing maintenance overhead.
 
-For example, with PyTorch 2.15 released, FTS is guaranteed to support PyTorch >= 2.12 at a minimum. In practice, FTS may support additional earlier PyTorch versions (e.g. FTS 2.13 supports PyTorch 2.7), but support for the most recent 4 versions is the target commitment.
+For example, with PyTorch 2.16 released, FTS is guaranteed to support PyTorch >= 2.13 at a minimum. In practice, FTS may support additional earlier PyTorch versions (e.g. FTS 2.13 supports PyTorch 2.7), but support for the most recent 4 versions is the target commitment.
 
 .. note::
    This is a target policy rather than a strict requirement, providing the project latitude to support additional versions when feasible.
@@ -65,6 +65,11 @@ range is that of the series' latest release):
      - Max PyTorch (tested)
      - Min Python
      - Compatible Lightning
+   * - 2.16.x (in development)
+     - 2.13.0
+     - 2.16.0 (RC)
+     - 3.11
+     - >= 2.6.0, < 2.7.0
    * - 2.15.x
      - 2.12.0
      - 2.15.0

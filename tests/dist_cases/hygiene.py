@@ -87,6 +87,13 @@ def leak_group(ctx) -> None:
     _STASH.append(dist.new_group(list(range(ctx.world_size))))
 
 
+def reduce_without_waiting(ctx) -> float:
+    """Wait on a collective's future, never on its ``Work``, as DDP does for its first buckets."""
+    tensor = torch.ones(128, device=ctx.device)
+    dist.all_reduce(tensor, async_op=True).get_future().wait()
+    return tensor.sum().item()
+
+
 def leak_device_memory(ctx) -> None:
     _STASH.append(torch.ones(1024, 1024, device=ctx.device))
 

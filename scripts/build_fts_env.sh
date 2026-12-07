@@ -58,7 +58,7 @@ Usage: $0
     #   ./build_fts_env.sh --repo-home=\${HOME}/repos/finetuning-scheduler --target-env-name=fts_latest --from-source="lightning:\${HOME}/repos/lightning:pytorch"
 
     # To configure PyTorch version, edit requirements/ci/torch-pre.txt:
-    #   Line 1: torch version (e.g., 2.15.0 for test, 2.16.0.dev20261007 for nightly)
+    #   Line 1: torch version (e.g., 2.16.0 for test, 2.17.0.dev20261201 for nightly)
     #   Line 2: CUDA target (e.g., cu132)
     #   Line 3: channel type (test or nightly)
 EOF

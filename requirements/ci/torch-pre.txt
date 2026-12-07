@@ -11,3 +11,9 @@
 # 2.11.0
 # cu130
 # test
+
+# Active: test (RC) channel, following the torch 2.16 release candidates (2.16.0-rc2 on 2026-12-06).
+# Return this file to stable (all commented) once 2.16.0 is published to PyPI.
+2.16.0
+cu132
+test
